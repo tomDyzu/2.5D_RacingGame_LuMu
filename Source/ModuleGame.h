@@ -51,6 +51,16 @@ public:
 	// The player always starts in the last one. The others are for the bots (later)
 	std::vector<Vector2> start_positions;
 
-	// The race waits until the player presses SPACE
-	bool started;
+	// WAITING: until the player presses SPACE
+	// COUNTDOWN: 3, 2, 1... the car can not move
+	// RACING: from the GO
+	enum class RaceState
+	{
+		WAITING,
+		COUNTDOWN,
+		RACING
+	};
+	RaceState race_state;
+	float countdown; // seconds left until GO
+	float go_timer;  // seconds the "GO!" stays on the screen
 };

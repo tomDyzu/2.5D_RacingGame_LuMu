@@ -3,6 +3,8 @@
 #include "Globals.h"
 #include "box2d/box2d.h"
 
+#include <deque>
+
 class ModulePhysics;
 class PhysBody;
 
@@ -47,7 +49,7 @@ public:
 	};
 
 	// Tuning ---------------------------------------------------------------
-	static constexpr float top_speed = 100.0f;          
+	static constexpr float top_speed = 120.0f;          
 	static constexpr float engine_acceleration = 20.0f; 
 	static constexpr float brake_deceleration = 45.0f;  
 	static constexpr float brake_min_speed = 0.0f;     
@@ -61,6 +63,21 @@ public:
 	static constexpr float wall_speed_factor = 1.0f;   // fang dan
 	static constexpr float wall_bounce_speed = 10.0f;   // zhuang ji
 
+	// Drift (hold SPACE) -------------------------------------------------------
+	static constexpr float drift_rear_grip_factor = 0.6f;  // the rear wheels keep only 60% of their grip: the back slides out
+	static constexpr float drift_steer_factor = 1.25f;     // the front wheels can turn 25% more
+	static constexpr float drift_deceleration = 4.0f;      // m/s^2 lost while drifting
+	static constexpr float skid_min_slide = 2.0f;          // m/s of sideways speed of a rear wheel to leave a skid mark
+	static constexpr int max_skid_marks = 3000;            // old marks are removed
+
+	// Nitro (hold W or UP) -------------------------------------------------------
+	static constexpr float nitro_capacity = 100.0f;        // full tank
+	static constexpr float nitro_consumption = 25.0f;      // units per second while W is held (full tank = 4 s)
+	static constexpr float nitro_acceleration = 25.0f;     // m/s^2 added to the engine while the nitro burns
+	static constexpr float nitro_top_speed_factor = 1.15f; // with nitro the car can go 15% over top_speed
+	                                                       // (Box2D can not move a body faster than 120 m/s)
+	static constexpr float over_speed_deceleration = 10.0f;// m/s^2: over top_speed without nitro, the car slows down to top_speed
+
 	// tamaño
 	static constexpr int chassis_half_width = 14;
 	static constexpr int chassis_half_height = 40;
@@ -73,6 +90,9 @@ public:
 
 	// Read the keyboard and apply the forces
 	void Update();
+
+	// Adds a piece of skid mark under each rear wheel that slides
+	void UpdateSkidMarks();
 	void Draw() const;
 	void Destroy(ModulePhysics* physics);
 
@@ -80,6 +100,12 @@ public:
 	float GetSpeed() const;                     // m/s, forward
 	float GetTotalMass() const;
 	bool IsBraking() const { return braking; }
+	bool IsDrifting() const { return drifting; }
+	bool IsUsingNitro() const { return nitro_active; }
+	float GetNitro() const { return nitro; }           // 0 .. nitro_capacity
+
+	// For the items (later): adds nitro, never more than nitro_capacity
+	void AddNitro(float amount);
 
 	// True if the body is the chassis or one of the wheels
 	bool Owns(const PhysBody* body) const;
@@ -100,6 +126,21 @@ public:
 
 	float steer_angle; // degrees, current angle of the front wheels
 	bool braking;
+	bool drifting;
+	bool drift_ready; // SPACE also starts the race: drifting only works after SPACE was released once
+
+	float nitro;       // what is left in the tank
+	bool nitro_active; // burning nitro this frame
+
+	// Skid marks on the floor: small segments left by the rear wheels while they slide
+	struct SkidMark
+	{
+		Vector2 from;
+		Vector2 to;
+	};
+	std::deque<SkidMark> skid_marks;
+	Vector2 last_rear_position[2]; // last point of each rear wheel (pixels)
+	bool rear_was_sliding[2];
 
 	// Touching a wall in the last Update(). Only a NEW contact cuts the speed:
 	// sliding along a wall (or along the steps of a diagonal wall) does not

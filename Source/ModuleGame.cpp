@@ -11,6 +11,10 @@
 // Space between the finish line and the front of the car (pixels)
 #define START_GAP 20
 
+// Countdown before the race (seconds): 3, 2, 1, GO
+#define COUNTDOWN_TIME 3.0f
+#define GO_TEXT_TIME 1.0f
+
 // Camera zoom: 1.0 = normal, bigger = closer (everything looks bigger), smaller = see more of the map
 #define CAMERA_ZOOM 0.75f
 
@@ -27,7 +31,9 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 {
 	walls = NULL;
 	car = NULL;
-	started = false;
+	race_state = RaceState::WAITING;
+	countdown = 0.0f;
+	go_timer = 0.0f;
 }
 
 ModuleGame::~ModuleGame()
@@ -123,7 +129,9 @@ void ModuleGame::ResetCar()
 	// The player starts last: the position farthest from the finish line
 	const Vector2& start = start_positions.back();
 	car = new Car(App->physics, (int)start.x, (int)start.y);
-	started = false;
+	race_state = RaceState::WAITING;
+	countdown = 0.0f;
+	go_timer = 0.0f;
 	UpdateCamera();
 }
 
@@ -142,15 +150,32 @@ update_status ModuleGame::Update()
 	if (IsKeyPressed(KEY_R))
 		ResetCar();
 
-	// Paused at the start line: the car gets no forces, so it does not move
-	if (!started)
+	// Before the GO the car gets no forces, so it does not move
+	float dt = GetFrameTime();
+	switch (race_state)
 	{
+	case RaceState::WAITING:
 		if (IsKeyPressed(KEY_SPACE))
-			started = true;
-	}
-	else
-	{
+		{
+			race_state = RaceState::COUNTDOWN;
+			countdown = COUNTDOWN_TIME;
+		}
+		break;
+
+	case RaceState::COUNTDOWN:
+		countdown -= dt;
+		if (countdown <= 0.0f)
+		{
+			race_state = RaceState::RACING;
+			go_timer = GO_TEXT_TIME;
+		}
+		break;
+
+	case RaceState::RACING:
 		car->Update();
+		if (go_timer > 0.0f)
+			go_timer -= dt;
+		break;
 	}
 
 	// Draw (world pixels) ------------------------------------------------------
@@ -238,15 +263,49 @@ void ModuleGame::DrawHud() const
 	if (car->IsBraking())
 		DrawText("BRAKE", 420, SCREEN_HEIGHT - 50, 20, RED);
 
-	DrawText("A/D or LEFT/RIGHT: steer   S/DOWN: brake   R: restart   F1: physics debug", 20, 40, 20, RAYWHITE);
+	if (car->IsDrifting())
+		DrawText("DRIFT", 500, SCREEN_HEIGHT - 50, 20, ORANGE);
 
-	if (!started)
+	DrawText("A/D or LEFT/RIGHT: steer   W/UP: nitro   S/DOWN: brake   SPACE: drift   R: restart   F1: physics debug", 20, 40, 20, RAYWHITE);
+
+	// Nitro bar
+	int bar_x = 20;
+	int bar_y = SCREEN_HEIGHT - 95;
+	int bar_width = 200;
+	int bar_height = 16;
+	float fill = car->GetNitro() / Car::nitro_capacity;
+	DrawText("NITRO", bar_x, bar_y - 22, 20, RAYWHITE);
+	DrawRectangle(bar_x, bar_y, bar_width, bar_height, Color{ 0, 0, 0, 150 });
+	DrawRectangle(bar_x, bar_y, (int)(bar_width * fill), bar_height, car->IsUsingNitro() ? ORANGE : SKYBLUE);
+	DrawRectangleLines(bar_x, bar_y, bar_width, bar_height, RAYWHITE);
+
+	// Start of the race
+	if (race_state == RaceState::WAITING)
 	{
 		const char* text = "PRESS SPACE TO START";
 		int font_size = 50;
 		int y = SCREEN_HEIGHT / 2 - 150;
 		DrawRectangle(0, y - 20, SCREEN_WIDTH, font_size + 40, Color{ 0, 0, 0, 150 });
 		DrawText(text, (SCREEN_WIDTH - MeasureText(text, font_size)) / 2, y, font_size, YELLOW);
+	}
+	else if (race_state == RaceState::COUNTDOWN || go_timer > 0.0f)
+	{
+		const char* text;
+		Color color;
+		if (race_state == RaceState::COUNTDOWN)
+		{
+			int number = (int)ceilf(countdown); // 3, 2, 1
+			text = TextFormat("%d", number);
+			color = (number == 3) ? RED : (number == 2) ? ORANGE : YELLOW;
+		}
+		else
+		{
+			text = "GO!";
+			color = GREEN;
+		}
+
+		int font_size = 150;
+		DrawText(text, (SCREEN_WIDTH - MeasureText(text, font_size)) / 2, SCREEN_HEIGHT / 2 - 200, font_size, color);
 	}
 }
 

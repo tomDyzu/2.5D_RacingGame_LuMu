@@ -93,9 +93,19 @@ Car::Car(ModulePhysics* physics, int x, int y)
 	, front_right_joint(NULL)
 	, steer_angle(0.0f)
 	, braking(false)
+	, drifting(false)
+	, drift_ready(false)
+	, nitro(nitro_capacity)
+	, nitro_active(false)
 	, touching_wall(false)
 {
 	chassis = physics->CreateRectangle(x, y, chassis_half_width, chassis_half_height, chassis_density);
+
+	for (int j = 0; j < 2; ++j)
+	{
+		last_rear_position[j] = Vector2{ 0.0f, 0.0f };
+		rear_was_sliding[j] = false;
+	}
 
 	// Local position of every wheel, same order as TireId
 	const int offsets[TIRE_COUNT][2] = {
@@ -164,6 +174,13 @@ void Car::Update()
 	float steer_lock = max_steer_angle * (1.0f - (1.0f - min_steer_factor) * speed_factor);
 
 	// Turn the wheels little by little towards the target angle
+	// Drift: SPACE held while the car moves
+	if (!IsKeyDown(KEY_SPACE))
+		drift_ready = true;
+	drifting = drift_ready && IsKeyDown(KEY_SPACE) && speed > 1.0f;
+	if (drifting)
+		steer_lock *= drift_steer_factor;
+
 	float target_angle = steer_input * steer_lock;
 	float max_step = steer_speed * PHYSICS_DT;
 	float diff = target_angle - steer_angle;
@@ -185,6 +202,8 @@ void Car::Update()
 	for (int i = 0; i < TIRE_COUNT; ++i)
 	{
 		float grip = (i == FRONT_LEFT || i == FRONT_RIGHT) ? front_grip : rear_grip;
+		if (drifting && (i == REAR_LEFT || i == REAR_RIGHT))
+			grip *= drift_rear_grip_factor;
 		tires[i].UpdateFriction(quarter_mass * grip * PHYSICS_DT);
 	}
 
@@ -192,6 +211,45 @@ void Car::Update()
 	braking = IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN);
 
 	b2Vec2 forward = body->GetWorldVector(b2Vec2(0.0f, -1.0f));
+
+	// Nitro: W (or UP) while there is nitro left. It burns little by little
+	nitro_active = (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) && nitro > 0.0f && !braking;
+	if (nitro_active)
+	{
+		nitro -= nitro_consumption * PHYSICS_DT;
+		if (nitro < 0.0f)
+			nitro = 0.0f;
+
+		// Extra push on the rear wheels, up to top_speed * nitro_top_speed_factor
+		if (speed < top_speed * nitro_top_speed_factor)
+		{
+			float force = mass * nitro_acceleration / 2.0f;
+			for (int i = REAR_LEFT; i <= REAR_RIGHT; ++i)
+			{
+				b2Body* tire = tires[i].body->body;
+				tire->ApplyForce(force * tires[i].GetForwardNormal(), tire->GetWorldCenter(), true);
+			}
+		}
+	}
+	else if (speed > top_speed)
+	{
+		// Faster than top_speed (after the nitro): slow down little by little until top_speed
+		float force = mass * over_speed_deceleration;
+		float force_to_top = mass * (speed - top_speed) / PHYSICS_DT;
+		if (force > force_to_top)
+			force = force_to_top;
+		body->ApplyForceToCenter(-force * forward, true);
+	}
+
+	// Drifting costs speed
+	if (drifting && speed > 0.0f)
+	{
+		float force = mass * drift_deceleration;
+		float force_to_stop = mass * speed / PHYSICS_DT;
+		if (force > force_to_stop)
+			force = force_to_stop;
+		body->ApplyForceToCenter(-force * forward, true);
+	}
 
 	if (braking)
 	{
@@ -222,10 +280,53 @@ void Car::Update()
 			}
 		}
 	}
+
+	UpdateSkidMarks();
+}
+
+void Car::AddNitro(float amount)
+{
+	nitro += amount;
+	if (nitro > nitro_capacity)
+		nitro = nitro_capacity;
+}
+
+void Car::UpdateSkidMarks()
+{
+	for (int j = 0; j < 2; ++j)
+	{
+		const Tire& tire = tires[REAR_LEFT + j];
+		b2Vec2 p = tire.body->body->GetPosition();
+		Vector2 position = { p.x * PIXELS_PER_METER, p.y * PIXELS_PER_METER };
+
+		// The wheel leaves a mark while it slides sideways fast enough
+		bool sliding = tire.GetLateralVelocity().Length() > skid_min_slide;
+		if (sliding && rear_was_sliding[j])
+			skid_marks.push_back(SkidMark{ last_rear_position[j], position });
+
+		last_rear_position[j] = position;
+		rear_was_sliding[j] = sliding;
+	}
+
+	while ((int)skid_marks.size() > max_skid_marks)
+		skid_marks.pop_front();
 }
 
 void Car::Draw() const
 {
+	// Skid marks first: under the car
+	for (const SkidMark& mark : skid_marks)
+		DrawLineEx(mark.from, mark.to, tire_half_width * 2.0f, Color{ 20, 20, 20, 140 });
+
+	// Nitro flame behind the car: random length every frame, so it flickers
+	if (nitro_active)
+	{
+		float back = (float)chassis_half_height;
+		float length = (float)GetRandomValue(18, 34);
+		DrawBodyRectangle(chassis->body, 0.0f, back + length / 2.0f, 16.0f, length, Color{ 255, 120, 0, 220 });
+		DrawBodyRectangle(chassis->body, 0.0f, back + length / 4.0f, 8.0f, length / 2.0f, Color{ 255, 240, 120, 255 });
+	}
+
 	for (int i = 0; i < TIRE_COUNT; ++i)
 		tires[i].Draw();
 
