@@ -3,10 +3,12 @@
 #include "Globals.h"
 #include "box2d/box2d.h"
 
+
 #include <deque>
 
 class ModulePhysics;
 class PhysBody;
+struct SDL_Texture;
 
 // Top view car: Y grows DOWNWARDS on screen, the car looks to its local -Y (up when angle = 0)
 // Positive angles turn clockwise on screen: steering right = positive angle
@@ -30,9 +32,10 @@ public:
 
 	void Draw() const;
 
-public:
-	PhysBody* body;
+private:
+	PhysBody* body=nullptr;
 	bool skidding;
+	SDL_Texture* texture = nullptr;
 };
 
 class Car
