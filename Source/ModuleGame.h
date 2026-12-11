@@ -3,10 +3,10 @@
 #include "Globals.h"
 #include "Module.h"
 #include "TileMap.h"
+#include "Car.h"
 
 #include "raylib.h"
 
-class Car;
 
 class ModuleGame : public Module
 {
@@ -33,6 +33,9 @@ private:
 	// Collision lines of the walls (wall_lines)
 	void DrawWalls() const;
 	void DrawHud() const;
+
+	// Box in the middle of the screen with the controls (key P)
+	void DrawHelp() const;
 	void UpdateCamera();
 
 public:
@@ -46,6 +49,12 @@ public:
 	PhysBody* walls;
 
 	Car* car;
+
+	// Images of the player's car
+	CarSkin player_skin;
+
+	// P shows / hides the controls
+	bool show_help;
 
 	// Grid positions (pixels, center of the car), sorted: [0] is the closest to the finish line
 	// The player always starts in the last one. The others are for the bots (later)

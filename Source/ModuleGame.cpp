@@ -16,7 +16,7 @@
 #define GO_TEXT_TIME 1.0f
 
 // Camera zoom: 1.0 = normal, bigger = closer (everything looks bigger), smaller = see more of the map
-#define CAMERA_ZOOM 0.75f
+#define CAMERA_ZOOM 0.65f
 
 // Walls ----------------------------------------------------------------------
 // Radius of the curves at the corners of the walls (pixels). Bigger: rounder corners
@@ -31,6 +31,7 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 {
 	walls = NULL;
 	car = NULL;
+	show_help = false;
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
@@ -56,6 +57,11 @@ bool ModuleGame::Start()
 	walls = App->physics->CreateStaticLines(wall_lines);
 	LOG("Walls: %d lines", (int)wall_lines.size());
 
+	if (!player_skin.Load("Assets/Texture/car_body.png",
+		"Assets/Texture/tire_left.png", "Assets/Texture/tire_right.png",
+		"Assets/Texture/tire_left.png", "Assets/Texture/tire_right.png"))
+		LOG("Could not load the car skin: the car is drawn with rectangles");
+
 	FindStartPositions();
 	ResetCar();
 
@@ -79,6 +85,7 @@ bool ModuleGame::CleanUp()
 
 	map.Unload();
 	wall_lines.clear();
+	player_skin.Unload();
 
 	return true;
 }
@@ -128,7 +135,7 @@ void ModuleGame::ResetCar()
 
 	// The player starts last: the position farthest from the finish line
 	const Vector2& start = start_positions.back();
-	car = new Car(App->physics, (int)start.x, (int)start.y);
+	car = new Car(App->physics, (int)start.x, (int)start.y, &player_skin);
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
@@ -149,6 +156,10 @@ update_status ModuleGame::Update()
 	// R: back to the start
 	if (IsKeyPressed(KEY_R))
 		ResetCar();
+
+	// P: show / hide the controls
+	if (IsKeyPressed(KEY_P))
+		show_help = !show_help;
 
 	// Before the GO the car gets no forces, so it does not move
 	float dt = GetFrameTime();
@@ -266,7 +277,6 @@ void ModuleGame::DrawHud() const
 	if (car->IsDrifting())
 		DrawText("DRIFT", 500, SCREEN_HEIGHT - 50, 20, ORANGE);
 
-	DrawText("A/D or LEFT/RIGHT: steer   W/UP: nitro   S/DOWN: brake   SPACE: drift   R: restart   F1: physics debug", 20, 40, 20, RAYWHITE);
 
 	// Nitro bar
 	int bar_x = 20;
@@ -287,6 +297,9 @@ void ModuleGame::DrawHud() const
 		int y = SCREEN_HEIGHT / 2 - 150;
 		DrawRectangle(0, y - 20, SCREEN_WIDTH, font_size + 40, Color{ 0, 0, 0, 150 });
 		DrawText(text, (SCREEN_WIDTH - MeasureText(text, font_size)) / 2, y, font_size, YELLOW);
+
+		const char* hint = "P: controls";
+		DrawText(hint, (SCREEN_WIDTH - MeasureText(hint, 20)) / 2, y + font_size + 30, 20, RAYWHITE);
 	}
 	else if (race_state == RaceState::COUNTDOWN || go_timer > 0.0f)
 	{
@@ -306,6 +319,44 @@ void ModuleGame::DrawHud() const
 
 		int font_size = 150;
 		DrawText(text, (SCREEN_WIDTH - MeasureText(text, font_size)) / 2, SCREEN_HEIGHT / 2 - 200, font_size, color);
+	}
+
+	// On top of everything
+	if (show_help)
+		DrawHelp();
+}
+
+void ModuleGame::DrawHelp() const
+{
+	const char* lines[][2] = {
+		{ "A / D  or  LEFT / RIGHT", "Steer" },
+		{ "W  or  UP", "Nitro" },
+		{ "S  or  DOWN", "Brake" },
+		{ "SPACE", "Start the race / Drift" },
+		{ "R", "Restart" },
+		{ "P", "Show / hide this help" },
+		{ "F1", "Physics debug" },
+	};
+	const int count = sizeof(lines) / sizeof(lines[0]);
+
+	const int font_size = 24;
+	const int line_height = 38;
+	const int width = 560;
+	const int height = 90 + count * line_height + 20;
+	const int x = (SCREEN_WIDTH - width) / 2;
+	const int y = (SCREEN_HEIGHT - height) / 2;
+
+	DrawRectangle(x, y, width, height, Color{ 0, 0, 0, 200 });
+	DrawRectangleLinesEx(Rectangle{ (float)x, (float)y, (float)width, (float)height }, 3.0f, YELLOW);
+
+	const char* title = "CONTROLS";
+	DrawText(title, x + (width - MeasureText(title, 36)) / 2, y + 25, 36, YELLOW);
+
+	for (int i = 0; i < count; ++i)
+	{
+		int line_y = y + 90 + i * line_height;
+		DrawText(lines[i][0], x + 30, line_y, font_size, RAYWHITE);
+		DrawText(lines[i][1], x + 320, line_y, font_size, LIGHTGRAY);
 	}
 }
 

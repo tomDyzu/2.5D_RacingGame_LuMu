@@ -79,16 +79,77 @@ void Tire::UpdateFriction(float max_lateral_impulse)
 	b->ApplyAngularImpulse(0.1f * b->GetInertia() * -b->GetAngularVelocity(), true);
 }
 
-void Tire::Draw() const
+// Image of a texture centered on a body, rotated with it. Height in pixels, width keeps the proportions of the image
+static void DrawBodyTexture(const b2Body* body, const Texture2D& texture, float height)
 {
+	float width = height * (float)texture.width / (float)texture.height;
+	Vector2 p = LocalToWorld(body, 0.0f, 0.0f);
+
+	Rectangle source = { 0.0f, 0.0f, (float)texture.width, (float)texture.height };
+	Rectangle dest = { p.x, p.y, width, height };
+	Vector2 origin = { width / 2.0f, height / 2.0f };
+	DrawTexturePro(texture, source, dest, origin, body->GetAngle() * RAD2DEG, WHITE);
+}
+
+void Tire::Draw(const Texture2D* texture) const
+{
+	if (texture != NULL && texture->id != 0)
+	{
+		DrawBodyTexture(body->body, *texture, Car::tire_half_height * 2.0f);
+		return;
+	}
+
 	Color color = skidding ? Color{ 90, 90, 90, 255 } : Color{ 25, 25, 25, 255 };
 	DrawBodyRectangle(body->body, 0.0f, 0.0f, Car::tire_half_width * 2.0f, Car::tire_half_height * 2.0f, color);
 }
 
+// CarSkin -------------------------------------------------------------------
+
+static Texture2D LoadSkinTexture(const char* path)
+{
+	Texture2D texture = LoadTexture(path);
+	if (texture.id != 0)
+	{
+		// The images are big and drawn small: mipmaps keep them smooth
+		GenTextureMipmaps(&texture);
+		SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+	}
+	return texture;
+}
+
+bool CarSkin::Load(const char* body_path, const char* front_left, const char* front_right, const char* rear_left, const char* rear_right)
+{
+	body = LoadSkinTexture(body_path);
+	tires[Car::FRONT_LEFT] = LoadSkinTexture(front_left);
+	tires[Car::FRONT_RIGHT] = LoadSkinTexture(front_right);
+	tires[Car::REAR_LEFT] = LoadSkinTexture(rear_left);
+	tires[Car::REAR_RIGHT] = LoadSkinTexture(rear_right);
+
+	bool ok = body.id != 0;
+	for (int i = 0; i < Car::TIRE_COUNT; ++i)
+		ok = ok && tires[i].id != 0;
+	return ok;
+}
+
+void CarSkin::Unload()
+{
+	if (body.id != 0)
+		UnloadTexture(body);
+	body = Texture2D{ 0 };
+
+	for (int i = 0; i < Car::TIRE_COUNT; ++i)
+	{
+		if (tires[i].id != 0)
+			UnloadTexture(tires[i]);
+		tires[i] = Texture2D{ 0 };
+	}
+}
+
 // Car ---------------------------------------------------------------------
 
-Car::Car(ModulePhysics* physics, int x, int y)
+Car::Car(ModulePhysics* physics, int x, int y, const CarSkin* skin)
 	: chassis(NULL)
+	, skin(skin)
 	, front_left_joint(NULL)
 	, front_right_joint(NULL)
 	, steer_angle(0.0f)
@@ -318,20 +379,27 @@ void Car::Draw() const
 	for (const SkidMark& mark : skid_marks)
 		DrawLineEx(mark.from, mark.to, tire_half_width * 2.0f, Color{ 20, 20, 20, 140 });
 
+	// Length of the drawn body: with the skin, the image is scaled so its axles fall on the wheels
+	bool has_skin = skin != NULL && skin->body.id != 0;
+	float body_length = has_skin ? (tire_offset_y * 2.0f) / body_sprite_wheelbase : chassis_half_height * 2.0f;
+
 	// Nitro flame behind the car: random length every frame, so it flickers
 	if (nitro_active)
 	{
-		float back = (float)chassis_half_height;
+		float back = body_length / 2.0f;
 		float length = (float)GetRandomValue(18, 34);
 		DrawBodyRectangle(chassis->body, 0.0f, back + length / 2.0f, 16.0f, length, Color{ 255, 120, 0, 220 });
 		DrawBodyRectangle(chassis->body, 0.0f, back + length / 4.0f, 8.0f, length / 2.0f, Color{ 255, 240, 120, 255 });
 	}
 
+	// Wheels under the body: the suspension arms of the image go over them
 	for (int i = 0; i < TIRE_COUNT; ++i)
-		tires[i].Draw();
+		tires[i].Draw(skin != NULL ? &skin->tires[i] : NULL);
 
-	// Body: one rectangle
-	DrawBodyRectangle(chassis->body, 0.0f, 0.0f, chassis_half_width * 2.0f, chassis_half_height * 2.0f, Color{ 200, 30, 30, 255 });
+	if (has_skin)
+		DrawBodyTexture(chassis->body, skin->body, body_length);
+	else
+		DrawBodyRectangle(chassis->body, 0.0f, 0.0f, chassis_half_width * 2.0f, chassis_half_height * 2.0f, Color{ 200, 30, 30, 255 });
 }
 
 void Car::Destroy(ModulePhysics* physics)

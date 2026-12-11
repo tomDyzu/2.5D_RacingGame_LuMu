@@ -3,12 +3,21 @@
 #include "Globals.h"
 #include "box2d/box2d.h"
 
-
 #include <deque>
 
 class ModulePhysics;
 class PhysBody;
-struct SDL_Texture;
+
+// Images of a car (raylib textures). Loaded once (ModuleGame) and shared by the cars that use them
+// The body image must look UP (front of the car at the top of the image)
+struct CarSkin
+{
+	Texture2D body = { 0 };
+	Texture2D tires[4] = {}; // same order as Car::TireId: front left, front right, rear left, rear right
+
+	bool Load(const char* body_path, const char* front_left, const char* front_right, const char* rear_left, const char* rear_right);
+	void Unload();
+};
 
 // Top view car: Y grows DOWNWARDS on screen, the car looks to its local -Y (up when angle = 0)
 // Positive angles turn clockwise on screen: steering right = positive angle
@@ -30,12 +39,12 @@ public:
 	// max_lateral_impulse: past it the wheel slides (skids)
 	void UpdateFriction(float max_lateral_impulse);
 
-	void Draw() const;
+	// texture NULL (or not loaded): a dark rectangle
+	void Draw(const Texture2D* texture) const;
 
-private:
-	PhysBody* body=nullptr;
+public:
+	PhysBody* body;
 	bool skidding;
-	SDL_Texture* texture = nullptr;
 };
 
 class Car
@@ -81,6 +90,10 @@ public:
 	                                                       // (Box2D can not move a body faster than 120 m/s)
 	static constexpr float over_speed_deceleration = 10.0f;// m/s^2: over top_speed without nitro, the car slows down to top_speed
 
+	// Skin: in car_body.png the axles are 52% of the image length apart
+	// The image is scaled so its axles fall on the wheels (2 * tire_offset_y apart). Width keeps the proportions
+	static constexpr float body_sprite_wheelbase = 0.52f;
+
 	// tamaño
 	static constexpr int chassis_half_width = 14;
 	static constexpr int chassis_half_height = 40;
@@ -89,7 +102,8 @@ public:
 	static constexpr int tire_offset_x = 20; // from the center of the chassis
 	static constexpr int tire_offset_y = 26;
 
-	Car(ModulePhysics* physics, int x, int y);
+	// skin NULL: the car is drawn with rectangles
+	Car(ModulePhysics* physics, int x, int y, const CarSkin* skin = NULL);
 
 	// Read the keyboard and apply the forces
 	void Update();
@@ -122,6 +136,7 @@ public:
 public:
 	PhysBody* chassis;
 	Tire tires[TIRE_COUNT];
+	const CarSkin* skin;
 
 	// Only the front wheels can turn. The rear ones are joints locked at angle 0
 	b2RevoluteJoint* front_left_joint;
