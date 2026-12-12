@@ -19,7 +19,7 @@
 
 ---
 
-## ⌨️ Controles
+## Controles
 
 ### Controles de juego
 
@@ -37,7 +37,7 @@
 
 ---
 
-## ⚙️ Mecánicas de juego
+## Mecánicas de juego
 
 
 
