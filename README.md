@@ -42,7 +42,12 @@
 
 
 ---
-
+## Grupo Lumu
+* [Ian León]
+* [Juncheng Ye]
+* [Diyang Zhou]
+* [Zhiyi Zhou]
+* [Xueheng Wang]
 ## Tecnologías utilizadas
 
 * **Lenguaje:** C++
