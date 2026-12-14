@@ -33,6 +33,16 @@
 // File with the best record (line 1: name, line 2: time)
 #define BEST_RECORD_FILE "highscore.txt"
 
+// 幽灵玩家的名字和每局的基准成绩（你的正常单圈约 50 s）
+// Names and base lap times of the ghost rivals (a normal lap is about 50 s)
+static const char* GHOST_NAMES[GHOST_COUNT] = { "PLAYER 1", "PLAYER 2", "PLAYER 3" };
+static const float GHOST_BASE_TIMES[GHOST_COUNT] = { 47.80f, 50.60f, 54.30f };
+
+// 每局成绩的随机波动：±1%
+// Random variation of every race: ±1%
+#define GHOST_TIME_JITTER 0.01f
+
+
 // Walls ----------------------------------------------------------------------
 // Radius of the curves at the corners of the walls (pixels). Bigger: rounder corners
 #define WALL_CORNER_RADIUS 128.0f
@@ -76,6 +86,23 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	best_name = "";
 	best_time = 0.0f;
 	has_best = false;
+	prev_best_name = "";
+	prev_best_time = 0.0f;
+	has_prev_best = false;
+
+	// 幽灵对手
+		// Ghost rivals
+		for (int i = 0; i < GHOST_COUNT; ++i)
+		{
+			ghost_time[i] = 0.0f;
+			ghost_live[i] = 0.0f;
+			ghost_gap[i] = 0.0f;
+		}
+	lap_length = 0.0f;
+	has_lap_length = false;
+	player_position = 0;
+	last_position = 0;
+	position_flash = 0.0f;
 }
 
 ModuleGame::~ModuleGame()
@@ -97,6 +124,23 @@ bool ModuleGame::Start()
 	wall_lines = map.GetLayerLines("Muros", WALL_CORNER_RADIUS, WALL_JOIN_DISTANCE);
 	walls = App->physics->CreateStaticLines(wall_lines);
 	LOG("Walls: %d lines", (int)wall_lines.size());
+
+	// 赛道长度估算：所有墙线的总长 / 2 ≈ 赛道中心线的长度（内墙 + 外墙）
+		// 只用来把"已跑距离"换成进度百分比，冲线时会被真实距离校准
+		// Lap length: total length of the walls / 2 (inner wall + outer wall)
+		float walls_length = 0.0f;
+	for (const std::vector<Vector2>& line : wall_lines)
+	{
+		for (int i = 0; i + 1 < (int)line.size(); ++i)
+		{
+			float dx = line[i + 1].x - line[i].x;
+			float dy = line[i + 1].y - line[i].y;
+			walls_length += sqrtf(dx * dx + dy * dy);
+		}
+	}
+	lap_length = walls_length / 2.0f;
+	has_lap_length = (lap_length > 1.0f);
+	LOG("Lap length (from the walls): %.0f px", lap_length);
 
 	if (!player_skin.Load("Assets/Texture/car_body.png",
 		"Assets/Texture/tire_left.png", "Assets/Texture/tire_right.png",
@@ -218,6 +262,10 @@ void ModuleGame::ResetCar()
 	name_submitted = false;
 	record_beaten = false;
 
+	// 每一局重新生成 3 个幽灵的成绩
+	// New ghost times for every race
+	CreateGhosts();
+
 	App->audio->StopFx(countdown_fx);
 	UpdateCamera();
 }
@@ -272,7 +320,11 @@ update_status ModuleGame::Update()
 		if (go_timer > 0.0f)
 			go_timer -= dt;
 		//是否完成了一圈
-		// One lap done? (leaves "Inicio" and comes back)
+		// 幽灵的实时时间与名次
+		// Live time and place of the ghosts
+		UpdateGhostRanking();
+
+		// One lap done? (crosses the finish line)
 		CheckLapFinish();
 		break;
 	case RaceState::FINISHED:
@@ -420,7 +472,23 @@ void ModuleGame::CheckLapFinish()
 		race_state = RaceState::FINISHED;
 		LOG("Lap finished: %.3f s", lap_time);
 		// 停止车辆：在同一位置重新创建车辆时，其初始速度为零，
-		// 这样它就不会在显示结算界面时继续加速或滑行
+		// 冲线：幽灵的成绩就是它们真正的成绩，名次锁定
+		// At the finish line the ghosts show their real time and the place is locked
+		player_position = 1;
+		for (int i = 0; i < GHOST_COUNT; ++i)
+		{
+			ghost_live[i] = ghost_time[i];
+			ghost_gap[i] = lap_time - ghost_time[i];
+			if (ghost_time[i] < lap_time)
+				player_position++;
+		}
+		last_position = player_position;
+
+		// 用这一圈的真实距离校准赛道长度
+		// Calibrate the lap length with the real distance of this lap
+		lap_length = distance_travelled;
+		has_lap_length = (lap_length > 1.0f);
+
 		// Stop the car: the same car created again in the same place starts with zero
 		// speed, so it does not keep accelerating / coasting behind the results screen
 		float x, y;
@@ -449,9 +517,9 @@ const char* ModuleGame::FormatLapTime(float seconds)
 void ModuleGame::LayoutResultButtons()
 {
 	const float button_width = 260.0f;
-	const float button_height = 70.0f;
+	const float button_height = 66.0f;
 	const float gap = 40.0f;
-	const float y = SCREEN_HEIGHT - 160.0f;
+	const float y = SCREEN_HEIGHT - 154.0f;
 
 	restart_button = Rectangle{ SCREEN_WIDTH / 2.0f - button_width - gap / 2.0f, y, button_width, button_height };
 	quit_button = Rectangle{ SCREEN_WIDTH / 2.0f + gap / 2.0f, y, button_width, button_height };
@@ -521,18 +589,88 @@ void ModuleGame::DrawResultsScreen()
 	}
 	else
 	{
-		// 有没有超过上一位玩家
-		// Beat the previous player or not
-		const char* message = record_beaten
-			? "YOU BEAT THE PREVIOUS PLAYER!"
-			: "SORRY, YOU DID NOT BEAT THE PREVIOUS PLAYER";
-		DrawText(message, center_x - MeasureText(message, 30) / 2, 316, 30,
-			record_beaten ? GREEN : ORANGE);
+		// 名次的大字
+		// Big place of the player
+		const char* place = "4TH PLACE";
+		Color place_color = LIGHTGRAY;
+		if (player_position == 1)
+		{
+			place = "CHAMPION";
+			place_color = YELLOW;
+		}
+		else if (player_position == 2)
+		{
+			place = "2ND PLACE";
+			place_color = RAYWHITE;
+		}
+		else if (player_position == 3)
+		{
+			place = "3RD PLACE";
+			place_color = ORANGE;
+		}
+
+		DrawText(place, center_x - MeasureText(place, 56) / 2, 250, 56, place_color);
+
+		// 4 行完整排名
+		// The 4 rows of the final ranking
+		DrawRankingTable(center_x, 332);
+
+		// 个人纪录：单独一个金色边框的面板，和名次表明显区分
+		// Personal record: its own gold panel, clearly different from the ranking
+		const int panel_width = 620;
+		const int panel_height = 68;
+		const int panel_x = center_x - panel_width / 2;
+		const int panel_y = 484;
+		const int panel_right = panel_x + panel_width - 22;
+
+		const bool beaten = record_beaten;
+		const Color accent = beaten ? GOLD : Color{ 150, 135, 85, 255 };
+
+		// 底色 + 边框 + 左侧的金色竖条
+		// Background + border + gold bar on the left
+		DrawRectangle(panel_x, panel_y, panel_width, panel_height, Color{ 30, 27, 14, 245 });
+		DrawRectangleLinesEx(Rectangle{ (float)panel_x, (float)panel_y, (float)panel_width, (float)panel_height },
+			3.0f, accent);
+		DrawRectangle(panel_x + 3, panel_y + 3, 6, panel_height - 6, accent);
+
+		DrawText("PERSONAL BEST", panel_x + 22, panel_y + 8, 20, accent);
 
 		if (has_best)
 		{
-			const char* best = TextFormat("BEST: %s    %s", best_name.c_str(), FormatLapTime(best_time));
-			DrawText(best, center_x - MeasureText(best, 26) / 2, 368, 26, RAYWHITE);
+			// 左边：纪录保持者的名字
+			// Left: name of the record holder
+			DrawText(best_name.c_str(), panel_x + 22, panel_y + 30, 28, RAYWHITE);
+
+			// 右上：纪录时间（右对齐，避免和名字撞）
+			// Top right: the record time, right aligned
+			const char* best_str = FormatLapTime(best_time);
+			DrawText(best_str, panel_right - MeasureText(best_str, 34), panel_y + 6, 34, beaten ? GOLD : RAYWHITE);
+
+			// 右下：比上一次快 / 慢多少秒
+			// Bottom right: how many seconds faster / slower than the previous record
+			const char* badge = "FIRST RECORD!";
+			Color badge_color = GREEN;
+			if (beaten && has_prev_best)
+			{
+				badge = TextFormat("-%.3f s FASTER", prev_best_time - lap_time);
+			}
+			else if (!beaten)
+			{
+				badge = TextFormat("+%.3f s SLOWER", lap_time - best_time);
+				badge_color = ORANGE;
+			}
+
+			const int badge_font = 20;
+			const int badge_w = MeasureText(badge, badge_font) + 20;
+			const int badge_x = panel_right - badge_w;
+			const int badge_y = panel_y + 42;
+
+			DrawRectangle(badge_x, badge_y, badge_w, 22, Color{ 0, 0, 0, 150 });
+			DrawText(badge, badge_x + 10, badge_y + 2, badge_font, badge_color);
+		}
+		else
+		{
+			DrawText("NO RECORD YET - THIS IS YOUR FIRST LAP", panel_x + 22, panel_y + 30, 22, LIGHTGRAY);
 		}
 
 		// Buttons
@@ -540,7 +678,7 @@ void ModuleGame::DrawResultsScreen()
 		DrawButton(quit_button, "QUIT");
 
 		const char* hint = "R: restart     ESC: quit";
-		DrawText(hint, center_x - MeasureText(hint, 20) / 2, (int)restart_button.y + 86, 20, LIGHTGRAY);
+		DrawText(hint, center_x - MeasureText(hint, 20) / 2, (int)restart_button.y + 74, 20, LIGHTGRAY);
 	}
 }
 
@@ -599,6 +737,12 @@ void ModuleGame::SubmitRecord()
 
 	if (!has_best || lap_time < best_time)
 	{
+		// 先把上一位玩家的成绩留下来，结算页要显示"比它快多少"
+		// Keep the previous record first: the results screen shows the difference
+		prev_best_name = best_name;
+		prev_best_time = best_time;
+		has_prev_best = has_best;
+
 		// 超过上一位玩家（或者还没有记录）
 		// Better than the previous player (or there is no record yet)
 		best_name = player_name;
@@ -616,6 +760,222 @@ void ModuleGame::SubmitRecord()
 
 	name_submitted = true;
 	LOG("Record submitted: %s %.3f s (beaten: %d)", player_name.c_str(), lap_time, (int)record_beaten);
+}
+
+// 每局生成 3 个幽灵的成绩：基准时间 ±1%，然后从快到慢排序
+// New ghost times every race: base time ±1%, sorted from the fastest to the slowest
+void ModuleGame::CreateGhosts()
+{
+	for (int i = 0; i < GHOST_COUNT; ++i)
+	{
+		float jitter = (float)GetRandomValue(-100, 100) / 100.0f * GHOST_TIME_JITTER;
+		ghost_time[i] = GHOST_BASE_TIMES[i] * (1.0f + jitter);
+		ghost_live[i] = 0.0f;
+		ghost_gap[i] = 0.0f;
+	}
+
+	// 排序：最快的永远是 PLAYER 1
+	for (int i = 0; i < GHOST_COUNT; ++i)
+	{
+		for (int j = i + 1; j < GHOST_COUNT; ++j)
+		{
+			if (ghost_time[j] < ghost_time[i])
+			{
+				float tmp = ghost_time[i];
+				ghost_time[i] = ghost_time[j];
+				ghost_time[j] = tmp;
+			}
+		}
+	}
+
+	player_position = 0;
+	last_position = 0;
+	position_flash = 0.0f;
+
+	LOG("Ghosts this race: %.3f / %.3f / %.3f s", ghost_time[0], ghost_time[1], ghost_time[2]);
+}
+
+// 幽灵的"实时时间" = 它的整圈时间 × 你现在的进度（同一位置的时间对比）
+// Ghost live time = its lap time × your progress (its time at the place you are now)
+void ModuleGame::UpdateGhostRanking()
+{
+	float elapsed = (float)GetTime() - start_time;
+
+	float progress = 0.0f;
+	if (has_lap_length && lap_length > 1.0f)
+		progress = distance_travelled / lap_length;
+	if (progress > 1.0f)
+		progress = 1.0f;
+
+	// 起步的前 2 秒不排名（距离都接近 0），赛道长度未知时也不排名
+	if (elapsed < 2.0f || !has_lap_length || lap_length <= 1.0f)
+	{
+		player_position = 0;
+		for (int i = 0; i < GHOST_COUNT; ++i)
+		{
+			ghost_live[i] = ghost_time[i] * progress;
+			ghost_gap[i] = 0.0f;
+		}
+		return;
+	}
+
+	player_position = 1;
+	for (int i = 0; i < GHOST_COUNT; ++i)
+	{
+		ghost_live[i] = ghost_time[i] * progress;
+		ghost_gap[i] = elapsed - ghost_live[i];   // > 0: the ghost is ahead of you
+		if (ghost_live[i] < elapsed)
+			player_position++;
+	}
+
+	// 名次变了：亮一下
+	if (last_position != 0 && player_position != last_position)
+		position_flash = 1.0f;
+	last_position = player_position;
+
+	if (position_flash > 0.0f)
+		position_flash -= GetFrameTime();
+}
+
+// 把 3 个幽灵和你排成 4 行（时间小的在前；时间一样时你在前面）
+// The 4 rows of the ranking: 3 ghosts + you, small time first, you win the ties
+void ModuleGame::BuildRanking(std::vector<RankingRow>& rows) const
+{
+	rows.clear();
+
+	float elapsed = (race_state == RaceState::FINISHED) ? lap_time : ((float)GetTime() - start_time);
+	if (elapsed < 0.0f)
+		elapsed = 0.0f;
+
+	for (int i = 0; i < GHOST_COUNT; ++i)
+	{
+		RankingRow row;
+		row.time = ghost_live[i];
+		row.ghost = i;
+		rows.push_back(row);
+	}
+
+	RankingRow player;
+	player.time = elapsed;
+	player.ghost = -1;
+	rows.push_back(player);
+
+	std::sort(rows.begin(), rows.end(), [](const RankingRow& a, const RankingRow& b)
+		{
+			if (a.time == b.time)
+				return a.ghost < b.ghost;
+			return a.time < b.time;
+		});
+}
+
+// 差值的写法：+0.86 = 落后 0.86 秒，-1.24 = 领先 1.24 秒
+const char* ModuleGame::FormatGap(float seconds)
+{
+	return TextFormat("%+.2f", seconds);
+}
+
+// 右上角：3 个幽灵 + 你的实时排名
+// Top right corner: the live ranking of the 3 ghosts and you
+void ModuleGame::DrawGhostPanel()
+{
+	std::vector<RankingRow> rows;
+	BuildRanking(rows);
+
+	float my_time = 0.0f;
+	for (int i = 0; i < (int)rows.size(); ++i)
+	{
+		if (rows[i].ghost < 0)
+			my_time = rows[i].time;
+	}
+
+	const int panel_x = SCREEN_WIDTH - 372;
+	const int panel_y = 18;
+	const int panel_width = 352;
+	const int row_height = 30;
+	const int panel_height = 16 + row_height * (GHOST_COUNT + 1);
+
+	DrawRectangle(panel_x, panel_y, panel_width, panel_height, Color{ 0, 0, 0, 150 });
+	DrawRectangleLinesEx(Rectangle{ (float)panel_x, (float)panel_y, (float)panel_width, (float)panel_height },
+		2.0f, YELLOW);
+
+	bool flash = (position_flash > 0.0f) && (((int)(position_flash * 10.0f)) % 2 == 0);
+
+	for (int i = 0; i < (int)rows.size(); ++i)
+	{
+		const RankingRow& row = rows[i];
+		bool is_player = (row.ghost < 0);
+		int row_y = panel_y + 8 + i * row_height;
+
+		if (is_player)
+			DrawRectangle(panel_x + 3, row_y - 2, panel_width - 6, row_height - 2, Color{ 80, 70, 0, 160 });
+
+		Color color = is_player ? YELLOW : LIGHTGRAY;
+		if (is_player && flash)
+			color = RAYWHITE;
+
+		DrawText(TextFormat("%d", i + 1), panel_x + 12, row_y, 22, color);
+
+		const char* name = is_player
+			? (name_submitted ? player_name.c_str() : "YOU")
+			: GHOST_NAMES[row.ghost];
+		DrawText(name, panel_x + 44, row_y, 22, color);
+
+		DrawText(FormatLapTime(row.time), panel_x + 168, row_y, 22, color);
+
+		if (is_player)
+		{
+			if (i == 0)
+				DrawText("LEADER", panel_x + 272, row_y, 22, color);
+			else
+				DrawText(FormatGap(row.time - rows[i - 1].time), panel_x + 272, row_y, 22, color);
+		}
+		else
+		{
+			// 你落后它（正）还是领先它（负）
+			DrawText(FormatGap(my_time - row.time), panel_x + 272, row_y, 22, color);
+		}
+	}
+}
+
+// 结算页：4 行完整排名（名次 / 名字 / 时间 / 与你的差）
+// Results screen: the 4 rows of the final ranking
+void ModuleGame::DrawRankingTable(int center_x, int y)
+{
+	std::vector<RankingRow> rows;
+	BuildRanking(rows);
+
+	float my_time = 0.0f;
+	for (int i = 0; i < (int)rows.size(); ++i)
+	{
+		if (rows[i].ghost < 0)
+			my_time = rows[i].time;
+	}
+
+	const int width = 560;
+	const int row_height = 34;
+	const int x = center_x - width / 2;
+
+	for (int i = 0; i < (int)rows.size(); ++i)
+	{
+		const RankingRow& row = rows[i];
+		bool is_player = (row.ghost < 0);
+		int row_y = y + i * row_height;
+
+		if (is_player)
+			DrawRectangle(x, row_y - 4, width, row_height - 4, Color{ 70, 60, 0, 170 });
+
+		Color color = is_player ? YELLOW : LIGHTGRAY;
+
+		DrawText(TextFormat("%d", i + 1), x + 16, row_y, 24, color);
+
+		const char* name = is_player ? player_name.c_str() : GHOST_NAMES[row.ghost];
+		DrawText(name, x + 64, row_y, 24, color);
+
+		DrawText(FormatLapTime(row.time), x + 250, row_y, 24, color);
+
+		if (!is_player)
+			DrawText(FormatGap(my_time - row.time), x + 420, row_y, 24, color);
+	}
 }
 
 
@@ -688,7 +1048,10 @@ void ModuleGame::DrawHud()
 
 	DrawText(time_text, (SCREEN_WIDTH - MeasureText(time_text, 40)) / 2, 20, 40, RAYWHITE);
 
-
+	// 右上角：幽灵对手的实时排名
+	// Top right: live ranking of the ghosts
+	if (race_state == RaceState::RACING && player_position > 0)
+		DrawGhostPanel();
 
 	// Nitro bar
 	int bar_x = 20;

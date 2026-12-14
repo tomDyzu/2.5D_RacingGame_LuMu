@@ -7,10 +7,22 @@
 
 #include "raylib.h"
 #include <string>
+#include <vector>
+
+// 幽灵对手的数量
+// Number of ghost rivals
+#define GHOST_COUNT 3
 
 class ModuleGame : public Module
 {
 public:
+	// 排名表的一行
+	// One row of the ranking (declared before the methods that use it)
+	struct RankingRow
+	{
+		float time;   // 这一行的时间
+		int ghost;    // -1 = 你自己，0..2 = 幽灵的下标
+	};
 	ModuleGame(Application* app, bool start_enabled = true);
 	~ModuleGame();
 
@@ -45,6 +57,16 @@ private:
 	void LoadBestRecord();
 	bool SaveBestRecord() const;
 	void SubmitRecord();
+
+	// 幽灵对手（影子计时赛）：生成成绩 / 实时名次 / 排行榜 / 右上角面板 / 结算页表格
+	// Ghost rivals (ghost time attack): times, live ranking, table, panel
+	void CreateGhosts();
+	void UpdateGhostRanking();
+	void BuildRanking(std::vector<RankingRow>& rows) const;
+	static const char* FormatGap(float seconds);
+	void DrawGhostPanel();
+	void DrawRankingTable(int center_x, int y);
+
 
 	// Floor with lines: helps to see that the car moves
 	void DrawGround() const;
@@ -123,4 +145,21 @@ public:
 	std::string best_name;
 	float best_time;
 	bool has_best;
+
+	// 上一位玩家的成绩（覆盖前先存下来，结算页用来算差值）
+	// Record of the previous player (kept before overwriting, to show the difference)
+	std::string prev_best_name;
+	float prev_best_time;
+	bool has_prev_best;
+
+	// 幽灵对手
+	// Ghost rivals
+	float ghost_time[GHOST_COUNT];   // 它的整圈成绩（已排序：[0] 最快）
+	float ghost_live[GHOST_COUNT];   // 它在你当前位置的分段时间
+	float ghost_gap[GHOST_COUNT];    // >0 落后它，<0 领先它
+	float lap_length;                // 一圈的长度（像素）
+	bool has_lap_length;
+	int player_position;             // 1..4，0 = 还没开始排名
+	int last_position;               // 上一帧的名次（用来判断有没有超车）
+	float position_flash;            // 超车后高亮的剩余时间
 };
