@@ -52,6 +52,23 @@ bool ModuleAudio::CleanUp()
 	return true;
 }
 
+update_status ModuleAudio::Update()
+{
+	UpdateMusicStream(music);
+	return UPDATE_CONTINUE;
+}
+
+// NOVA
+void ModuleAudio::StopMusic()
+{
+	if (IsMusicReady(music))
+	{
+		StopMusicStream(music);
+		UnloadMusicStream(music);
+		music = Music{ 0 };
+	}
+}
+
 // Play a music file
 bool ModuleAudio::PlayMusic(const char* path, float fade_time)
 {
@@ -60,7 +77,7 @@ bool ModuleAudio::PlayMusic(const char* path, float fade_time)
 
 	bool ret = true;
 	
-    StopMusicStream(music);
+	StopMusic();
     music = LoadMusicStream(path);
     
     PlayMusicStream(music);

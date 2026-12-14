@@ -8,8 +8,6 @@
 
 #include <math.h>
 #include <algorithm>
-#include <string>
-#include <fstream>
 
 // Space between the finish line and the front of the car (pixels)
 #define START_GAP 20
@@ -25,13 +23,6 @@
 // Minimum distance driven in the lap before coming back to "Inicio" counts as a lap (pixels)在返回“起点”（Inicio）之前，单圈内行驶的最小距离
 #define MIN_LAP_DISTANCE 3000.0f
 
-// 名字最大长度
-// Maximum number of letters of the name
-#define MAX_NAME_LENGTH 12
-
-// 最佳成绩存档（第 1 行名字，第 2 行时间）
-// File with the best record (line 1: name, line 2: time)
-#define BEST_RECORD_FILE "highscore.txt"
 
 // 幽灵玩家的名字和每局的基准成绩（你的正常单圈约 50 s）
 // Names and base lap times of the ghost rivals (a normal lap is about 50 s)
@@ -61,6 +52,7 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	countdown = 0.0f;
 	go_timer = 0.0f;
 	countdown_fx = 0;
+	engine_fx = 0;
 
 	// Lap timer单圈计时器
 	start_time = 0.0f;
@@ -148,10 +140,7 @@ bool ModuleGame::Start()
 		LOG("Could not load the car skin: the car is drawn with rectangles");
 
 	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.wav");
-	// 读取上一次的最佳成绩
-	// Load the best record of the previous games
-	LoadBestRecord();
-
+	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.wav");
 	//终点线
 	// Finish line
 	has_finish_line = map.GetLayerBounds("Meta", finish_line);
@@ -250,6 +239,7 @@ void ModuleGame::ResetCar()
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
+
 	// 单圈计时器及单圈检测重置为零
 	// Lap timer and lap detection back to zero
 	start_time = 0.0f;
@@ -267,6 +257,8 @@ void ModuleGame::ResetCar()
 	CreateGhosts();
 
 	App->audio->StopFx(countdown_fx);
+	App->audio->StopFx(engine_fx);
+	App->audio->StopMusic();
 	UpdateCamera();
 }
 
@@ -281,8 +273,8 @@ update_status ModuleGame::PreUpdate()
 
 update_status ModuleGame::Update()
 {
-	// R: back to the start (not on the results screen: there "R" is a letter of the name)
-	if (IsKeyPressed(KEY_R) && race_state != RaceState::FINISHED)
+	// R: back to the start
+	if (IsKeyPressed(KEY_R))
 		ResetCar();
 
 	// P: show / hide the controls
@@ -299,6 +291,7 @@ update_status ModuleGame::Update()
 			race_state = RaceState::COUNTDOWN;
 			countdown = COUNTDOWN_TIME;
 			App->audio->PlayFx(countdown_fx);
+			App->audio->PlayFx(engine_fx);
 		}
 		break;
 
@@ -308,6 +301,8 @@ update_status ModuleGame::Update()
 		{
 			race_state = RaceState::RACING;
 			go_timer = GO_TEXT_TIME;
+			App->audio->StopFx(engine_fx);
+			App->audio->PlayMusic("Assets/Audio/Music/coche.wav");
 			// would count from the moment the program was launched)
 			start_time = (float)GetTime();
 			distance_travelled = 0.0f;
@@ -327,48 +322,19 @@ update_status ModuleGame::Update()
 		// One lap done? (crosses the finish line)
 		CheckLapFinish();
 		break;
+
 	case RaceState::FINISHED:
-		// Results screen: type the name, save the time, then RESTART / QUIT
+		// Results screen: RESTART / QUIT
 		LayoutResultButtons();
 
-		if (!name_submitted)
-		{
-			// 键盘输入的字母
-			// Letters typed with the keyboard
-			int pressed = 0;
-			while ((pressed = GetCharPressed()) > 0)
-			{
-				if (pressed >= 32 && pressed <= 126 && (int)player_name.size() < MAX_NAME_LENGTH)
-					player_name += (char)pressed;
-			}
+		if (IsKeyPressed(KEY_ESCAPE))
+			App->quit = true;
 
-			// 退格删除
-			// BACKSPACE deletes the last letter
-			if (IsKeyPressed(KEY_BACKSPACE) && !player_name.empty())
-				player_name.pop_back();
+		if (CheckCollisionPointRec(GetMousePosition(), restart_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+			ResetCar();
 
-			// 回车保存并与上一次的成绩比较
-			// ENTER saves the time and compares it with the previous record
-			if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))
-				SubmitRecord();
-
-			if (IsKeyPressed(KEY_ESCAPE))
-				App->quit = true;
-		}
-		else
-		{
-			if (IsKeyPressed(KEY_R))
-				ResetCar();
-
-			if (IsKeyPressed(KEY_ESCAPE))
-				App->quit = true;
-
-			if (CheckCollisionPointRec(GetMousePosition(), restart_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-				ResetCar();
-
-			if (CheckCollisionPointRec(GetMousePosition(), quit_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-				App->quit = true;
-		}
+		if (CheckCollisionPointRec(GetMousePosition(), quit_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+			App->quit = true;
 		break;
 
 	}
@@ -545,19 +511,20 @@ void ModuleGame::DrawResultsScreen()
 	LayoutResultButtons();
 	// 覆盖全屏的深色遮罩
 	// Dark layer over the whole screen
-	DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Color{ 0, 0, 0, 210 });
-
-	const int center_x = SCREEN_WIDTH / 2;
-
+	DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Color{ 0, 0, 0, 200 });
 	// 标题
 	// Title
 	const char* title = "LAP TIME";
-	DrawText(title, center_x - MeasureText(title, 40) / 2, 90, 40, RAYWHITE);
-
+	int title_size = 40;
+	DrawText(title, (SCREEN_WIDTH - MeasureText(title, title_size)) / 2, SCREEN_HEIGHT / 2 - 230, title_size, RAYWHITE);
 	// 单圈用时
 	// The time of the lap, very big
 	const char* time = FormatLapTime(lap_time);
-	DrawText(time, center_x - MeasureText(time, 150) / 2, 130, 150, YELLOW);
+	int time_size = 150;
+	DrawText(time, (SCREEN_WIDTH - MeasureText(time, time_size)) / 2, SCREEN_HEIGHT / 2 - 180, time_size, YELLOW);
+	// Buttons
+	DrawButton(restart_button, "RESTART");
+	DrawButton(quit_button, "QUIT");
 
 	if (!name_submitted)
 	{
@@ -760,6 +727,7 @@ void ModuleGame::SubmitRecord()
 
 	name_submitted = true;
 	LOG("Record submitted: %s %.3f s (beaten: %d)", player_name.c_str(), lap_time, (int)record_beaten);
+	
 }
 
 // 每局生成 3 个幽灵的成绩：基准时间 ±1%，然后从快到慢排序
