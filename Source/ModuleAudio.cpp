@@ -96,14 +96,16 @@ unsigned int ModuleAudio::LoadFx(const char* path)
 // Play WAV
 bool ModuleAudio::PlayFx(unsigned int id, int repeat)
 {
-	if (IsEnabled() == false)
-	{
-		return false;
-	}
+	if (IsEnabled() == false || id == 0 || id > fx_count)
+		return false;               
 
-	bool ret = false;
+	PlaySound(fx[id - 1]);          
+	return true;
+}                                   
 
-	if(id < fx_count) PlaySound(fx[id]);
-
-	return ret;
+// Stop WAV
+void ModuleAudio::StopFx(unsigned int id)
+{
+	if (IsEnabled() && id > 0 && id <= fx_count)
+		StopSound(fx[id - 1]);
 }
