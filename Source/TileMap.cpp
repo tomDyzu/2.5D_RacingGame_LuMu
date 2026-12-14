@@ -87,6 +87,51 @@ bool TileMap::Load(const char* path)
 		std::string image_path = std::string(GetDirectoryPath(path)) + "/" + source;
 		tileset = LoadTexture(image_path.c_str());
 	}
+	// 图像图层
+	pos = 0;
+	while (true)
+	{
+		size_t imagelayer_start;
+		std::string imagelayer_tag = FindTag(text, "imagelayer", pos, imagelayer_start);
+		if (imagelayer_tag.empty())
+			break;
+
+		ImageLayer image_layer;
+		image_layer.name = GetAttribute(imagelayer_tag, "name");
+		image_layer.texture = Texture2D{ 0 };
+		image_layer.offset = Vector2{
+			(float)GetIntAttribute(imagelayer_tag, "offsetx", 0),
+			(float)GetIntAttribute(imagelayer_tag, "offsety", 0)
+		};
+
+		image_layer.opacity = 1.0f;
+		std::string opacity = GetAttribute(imagelayer_tag, "opacity");
+		if (!opacity.empty())
+			image_layer.opacity = (float)atof(opacity.c_str());
+
+		// 这个 <image> 属于图像图层，不是 tileset 那一张
+		size_t image_start;
+		std::string image_tag = FindTag(text, "image", imagelayer_start + imagelayer_tag.size(), image_start);
+		std::string source = GetAttribute(image_tag, "source");
+		if (!source.empty())
+		{
+			// 图片路径相对 .tmx 文件
+			std::string image_path = std::string(GetDirectoryPath(path)) + "/" + source;
+			image_layer.texture = LoadTexture(image_path.c_str());
+			if (image_layer.texture.id == 0)
+			{
+				LOG("Could not load image layer %s: %s", image_layer.name.c_str(), image_path.c_str());
+			}
+			else
+			{
+				LOG("Image layer %s: %s (%d x %d)", image_layer.name.c_str(), image_path.c_str(),
+					image_layer.texture.width, image_layer.texture.height);
+			}
+		}
+
+		image_layers.push_back(image_layer);
+		pos = imagelayer_start + 1;
+	}
 
 	// Layers ---------------------------------------------------------------
 	pos = 0;
@@ -149,6 +194,15 @@ void TileMap::Unload()
 	tileset = Texture2D{ 0 };
 
 	layers.clear();
+
+	for (ImageLayer& layer : image_layers)
+	{
+		if (layer.texture.id != 0)
+			UnloadTexture(layer.texture);
+	}
+	image_layers.clear();
+
+
 }
 
 const TileMap::Layer* TileMap::FindLayer(const char* layer_name) const
@@ -196,6 +250,55 @@ void TileMap::DrawLayer(const char* layer_name, const Camera2D& camera) const
 		}
 	}
 }
+// 画一张图像图层。目标是世界像素坐标：必须在 BeginMode2D() 之内调用
+void TileMap::DrawImage(const ImageLayer& layer, const Camera2D& camera, bool stretch) const
+{
+	if (layer.texture.id == 0)
+		return;
+
+	float scale_x = 1.0f;
+	float scale_y = 1.0f;
+	if (stretch)
+	{
+		scale_x = (float)GetWidthInPixels() / (float)layer.texture.width;
+		scale_y = (float)GetHeightInPixels() / (float)layer.texture.height;
+	}
+
+	Rectangle source = { 0.0f, 0.0f, (float)layer.texture.width, (float)layer.texture.height };
+	Rectangle dest = {
+		layer.offset.x,
+		layer.offset.y,
+		layer.texture.width * scale_x,
+		layer.texture.height * scale_y
+	};
+
+	Color tint = WHITE;
+	tint.a = (unsigned char)(255.0f * layer.opacity);
+
+	DrawTexturePro(layer.texture, source, dest, Vector2{ 0.0f, 0.0f }, 0.0f, tint);
+
+	(void)camera; // 图片钉在世界坐标上，这里用不到相机
+}
+
+void TileMap::DrawImageLayer(const char* layer_name, const Camera2D& camera, bool stretch) const
+{
+	for (const ImageLayer& layer : image_layers)
+	{
+		if (layer.name == layer_name)
+		{
+			DrawImage(layer, camera, stretch);
+			return;
+		}
+	}
+}
+
+void TileMap::DrawImageLayers(const Camera2D& camera, bool stretch) const
+{
+	for (const ImageLayer& layer : image_layers)
+		DrawImage(layer, camera, stretch);
+}
+
+
 
 std::vector<Rectangle> TileMap::GetLayerRectangles(const char* layer_name) const
 {

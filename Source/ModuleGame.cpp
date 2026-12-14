@@ -45,7 +45,7 @@ bool ModuleGame::Start()
 {
 	LOG("Loading game scene");
 
-	App->renderer->SetBackgroundColor(Color{ 60, 120, 60, 255 });
+	App->renderer->SetBackgroundColor(BLACK);
 	App->renderer->camera_2d.zoom = CAMERA_ZOOM;
 
 	if (!map.Load("Assets/Mapa_Tiled/racing_circuit_F1_Shanghai.tmx"))
@@ -192,7 +192,7 @@ update_status ModuleGame::Update()
 	// Draw (world pixels) ------------------------------------------------------
 	const Camera2D& camera = App->renderer->camera_2d;
 
-	DrawGround();
+	map.DrawImageLayer("Map", camera, true);
 	map.DrawLayer("Meta", camera);
 	DrawWalls();
 	car->Draw();

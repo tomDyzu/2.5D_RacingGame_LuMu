@@ -20,7 +20,10 @@ public:
 
 	// Solid tiles of a layer joined in big rectangles (pixels): fewer bodies for Box2D
 	std::vector<Rectangle> GetLayerRectangles(const char* layer_name) const;
-
+	// 图像背景
+	void DrawImageLayer(const char* layer_name, const Camera2D& camera, bool stretch) const;
+	void DrawImageLayers(const Camera2D& camera, bool stretch) const;
+	int GetImageLayerCount() const { return (int)image_layers.size(); }
 	// Lines of tiles turned into smooth lines (pixels), through the center of the tiles:
 	// - follows each line of tiles in order, removes the steps of the diagonals
 	// - rounds every corner with a curve of corner_radius pixels (smaller if the sides are short)
@@ -49,11 +52,20 @@ private:
 		std::string name;
 		std::vector<int> tiles; // gid of every tile, 0 = empty. Row by row
 	};
-
+	struct ImageLayer
+	{
+		std::string name;
+		Texture2D texture;
+		Vector2 offset;
+		float opacity;
+	};
 	const Layer* FindLayer(const char* layer_name) const;
+	void DrawImage(const ImageLayer& layer, const Camera2D& camera, bool stretch) const;
+
 
 private:
 	std::vector<Layer> layers;
+	std::vector<ImageLayer> image_layers;
 
 	// Tileset
 	Texture2D tileset;
