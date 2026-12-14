@@ -3,6 +3,7 @@
 #include "ModuleRender.h"
 #include "ModuleGame.h"
 #include "ModulePhysics.h"
+#include "ModuleAudio.h"
 #include "Car.h"
 
 #include <math.h>
@@ -12,8 +13,10 @@
 #define START_GAP 20
 
 // Countdown before the race (seconds): 3, 2, 1, GO
-#define COUNTDOWN_TIME 3.0f
-#define GO_TEXT_TIME 1.0f
+#define BEEP_2_TIME 1.06f
+#define BEEP_1_TIME 2.00f
+#define COUNTDOWN_TIME 2.94f
+#define GO_TEXT_TIME 1.10f
 
 // Camera zoom: 1.0 = normal, bigger = closer (everything looks bigger), smaller = see more of the map
 #define CAMERA_ZOOM 0.65f
@@ -35,6 +38,7 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
+	countdown_fx = 0;
 }
 
 ModuleGame::~ModuleGame()
@@ -62,6 +66,8 @@ bool ModuleGame::Start()
 		"Assets/Texture/tire_left.png", "Assets/Texture/tire_right.png"))
 		LOG("Could not load the car skin: the car is drawn with rectangles");
 
+	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.wav");
+	
 	FindStartPositions();
 	ResetCar();
 
@@ -139,6 +145,7 @@ void ModuleGame::ResetCar()
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
+	App->audio->StopFx(countdown_fx);
 	UpdateCamera();
 }
 
@@ -170,6 +177,7 @@ update_status ModuleGame::Update()
 		{
 			race_state = RaceState::COUNTDOWN;
 			countdown = COUNTDOWN_TIME;
+			App->audio->PlayFx(countdown_fx);
 		}
 		break;
 
@@ -307,7 +315,8 @@ void ModuleGame::DrawHud() const
 		Color color;
 		if (race_state == RaceState::COUNTDOWN)
 		{
-			int number = (int)ceilf(countdown); // 3, 2, 1
+			float elapsed = COUNTDOWN_TIME - countdown;
+			int number = (elapsed < BEEP_2_TIME) ? 3 : (elapsed < BEEP_1_TIME) ? 2 : 1;
 			text = TextFormat("%d", number);
 			color = (number == 3) ? RED : (number == 2) ? ORANGE : YELLOW;
 		}

@@ -72,4 +72,5 @@ public:
 	RaceState race_state;
 	float countdown; // seconds left until GO
 	float go_timer;  // seconds the "GO!" stays on the screen
+	unsigned int countdown_fx;
 };
