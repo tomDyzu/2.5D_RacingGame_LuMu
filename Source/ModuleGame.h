@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "Globals.h"
 #include "Module.h"
@@ -27,12 +27,27 @@ private:
 	void FindStartPositions();
 	void ResetCar();
 
+	// Position of the car (center, world pixels)车辆位置
+	Vector2 CarPosition() const;
+
+	// One lap = the car crosses the finish line ("Meta") / 单圈判定：穿过终点线
+	void CheckLapFinish();
+
+	// Text of the time in the format "minutes:seconds.milliseconds"时间格式化
+	static const char* FormatLapTime(float seconds);
+
+	// Place of the two buttons of the results screen (screen pixels)结算界面中两个按钮的布局
+	void LayoutResultButtons();
+
+	// Results screen: big lap time + RESTART / QUIT buttons结算界面
+	void DrawResultsScreen();
+
 	// Floor with lines: helps to see that the car moves
 	void DrawGround() const;
 
 	// Collision lines of the walls (wall_lines)
 	void DrawWalls() const;
-	void DrawHud() const;
+	void DrawHud();
 
 	// Box in the middle of the screen with the controls (key P)
 	void DrawHelp() const;
@@ -67,10 +82,29 @@ public:
 	{
 		WAITING,
 		COUNTDOWN,
-		RACING
+		RACING,
+		FINISHED
 	};
 	RaceState race_state;
 	float countdown; // seconds left until GO
 	float go_timer;  // seconds the "GO!" stays on the screen
 	unsigned int countdown_fx;
+
+	// Lap timer单圈计时器
+	float start_time;   // GetTime() when the race starts (the GO)比赛开始
+	float lap_time;     // seconds of the finished lap已完成单圈所用的时间
+
+	// Distance driven in this lap: avoids a "lap" by moving back and forth本圈行驶距离
+	float distance_travelled;
+	Vector2 last_car_position;
+	bool has_last_position;
+
+	// Finish line: bounds of the "Meta" layer (the checkered line), in pixels终点线：“Meta”图层的边界
+	Rectangle finish_line;
+	bool has_finish_line;
+	bool finish_line_horizontal;   // true: the line goes from left to right 终点线是否为水平方向
+
+	// Buttons of the results screen (screen pixels)// 结算界面上的按钮
+	Rectangle restart_button;
+	Rectangle quit_button;
 };

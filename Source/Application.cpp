@@ -98,7 +98,9 @@ update_status Application::Update()
 		}
 	}
 
-	if (WindowShouldClose()) ret = UPDATE_STOP;
+	// The QUIT button of the results screen closes the game too
+	// 结果界面上的“退出”按钮也会关闭游戏
+	if (WindowShouldClose() || quit) ret = UPDATE_STOP;
 
 	return ret;
 }

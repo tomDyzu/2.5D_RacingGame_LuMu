@@ -1,4 +1,4 @@
-#include "Globals.h"
+﻿#include "Globals.h"
 #include "Application.h"
 #include "ModuleRender.h"
 #include "ModuleGame.h"
@@ -20,6 +20,9 @@
 
 // Camera zoom: 1.0 = normal, bigger = closer (everything looks bigger), smaller = see more of the map
 #define CAMERA_ZOOM 0.65f
+// Minimum distance driven in the lap before coming back to "Inicio" counts as a lap (pixels)在返回“起点”（Inicio）之前，单圈内行驶的最小距离
+#define MIN_LAP_DISTANCE 3000.0f
+
 
 // Walls ----------------------------------------------------------------------
 // Radius of the curves at the corners of the walls (pixels). Bigger: rounder corners
@@ -39,6 +42,22 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	countdown = 0.0f;
 	go_timer = 0.0f;
 	countdown_fx = 0;
+
+	// Lap timer单圈计时器
+	start_time = 0.0f;
+	lap_time = 0.0f;
+	distance_travelled = 0.0f;
+	last_car_position = Vector2{ 0.0f, 0.0f };
+	has_last_position = false;
+
+	// Finish line终点线
+	finish_line = Rectangle{ 0.0f, 0.0f, 0.0f, 0.0f };
+	has_finish_line = false;
+	finish_line_horizontal = true;
+
+	// Buttons of the results screen (placed every frame by LayoutResultButtons)结果界面上的按钮
+	restart_button = Rectangle{ 0.0f, 0.0f, 0.0f, 0.0f };
+	quit_button = Rectangle{ 0.0f, 0.0f, 0.0f, 0.0f };
 }
 
 ModuleGame::~ModuleGame()
@@ -67,7 +86,27 @@ bool ModuleGame::Start()
 		LOG("Could not load the car skin: the car is drawn with rectangles");
 
 	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.wav");
-	
+	//终点线
+	// Finish line
+	has_finish_line = map.GetLayerBounds("Meta", finish_line);
+	if (!has_finish_line)
+	{
+		// Fallback: the "Inicio" layer of the map
+		has_finish_line = map.GetLayerBounds("Inicio", finish_line);
+	}
+
+	if (has_finish_line)
+	{
+		finish_line_horizontal = (finish_line.width >= finish_line.height);
+		LOG("Finish line: (%.0f, %.0f) %.0f x %.0f px, %s",
+			finish_line.x, finish_line.y, finish_line.width, finish_line.height,
+			finish_line_horizontal ? "horizontal" : "vertical");
+	}
+	else
+	{
+		LOG("No Meta or Inicio layer: a lap can not be detected");
+	}
+
 	FindStartPositions();
 	ResetCar();
 
@@ -145,6 +184,13 @@ void ModuleGame::ResetCar()
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
+	// 单圈计时器及单圈检测重置为零
+	// Lap timer and lap detection back to zero
+	start_time = 0.0f;
+	lap_time = 0.0f;
+	distance_travelled = 0.0f;
+	has_last_position = false;
+
 	App->audio->StopFx(countdown_fx);
 	UpdateCamera();
 }
@@ -187,6 +233,10 @@ update_status ModuleGame::Update()
 		{
 			race_state = RaceState::RACING;
 			go_timer = GO_TEXT_TIME;
+			// would count from the moment the program was launched)
+			start_time = (float)GetTime();
+			distance_travelled = 0.0f;
+			has_last_position = false;
 		}
 		break;
 
@@ -194,7 +244,25 @@ update_status ModuleGame::Update()
 		car->Update();
 		if (go_timer > 0.0f)
 			go_timer -= dt;
+		//是否完成了一圈
+		// One lap done? (leaves "Inicio" and comes back)
+		CheckLapFinish();
 		break;
+
+	case RaceState::FINISHED:
+		// Results screen: RESTART / QUIT
+		LayoutResultButtons();
+
+		if (IsKeyPressed(KEY_ESCAPE))
+			App->quit = true;
+
+		if (CheckCollisionPointRec(GetMousePosition(), restart_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+			ResetCar();
+
+		if (CheckCollisionPointRec(GetMousePosition(), quit_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+			App->quit = true;
+		break;
+
 	}
 
 	// Draw (world pixels) ------------------------------------------------------
@@ -225,6 +293,153 @@ void ModuleGame::UpdateCamera()
 	car->GetPosition(x, y);
 	App->renderer->camera_2d.target = Vector2{ x, y };
 }
+Vector2 ModuleGame::CarPosition() const
+{
+	float x, y;
+	car->GetPosition(x, y);
+	return Vector2{ x, y };
+}
+// 一圈 = 赛车真正穿过终点线（Meta 那条格子线），而且要跑够整整一圈的距离
+// One lap = the car crosses the finish line (the "Meta" strip) after a whole lap
+void ModuleGame::CheckLapFinish()
+{
+	Vector2 pos = CarPosition();
+	// 计算行驶距离
+	// Distance driven: avoids a "lap" by moving back and forth next to the start
+	// 上一帧的位置：穿越动作发生在两个位置之间
+	if (has_last_position)
+	{
+		float dx = pos.x - last_car_position.x;
+		float dy = pos.y - last_car_position.y;
+		distance_travelled += sqrtf(dx * dx + dy * dy);
+	}
+	// 各位置到终点线轴线的距离（负值表示在一侧，正值表示在另一侧）
+	// Position in the previous frame: the crossing happens between the two
+	Vector2 previous = last_car_position;
+	bool had_previous = has_last_position;
+
+	last_car_position = pos;
+	has_last_position = true;
+
+	if (!has_finish_line || !had_previous)
+		return;
+	// 车辆必须是“穿过”终点线，而不是从旁边经过
+	// Distance of each position to the axis of the line (negative = one side, positive = the other)
+	float side_before;
+	float side_now;
+
+	if (finish_line_horizontal)
+	{
+		float line_y = finish_line.y + finish_line.height / 2.0f;
+		// 穿越判定：之前在轴线的一侧，现在到了另一侧
+		// The car has to cross over the line, not next to it
+		if (previous.x < finish_line.x || previous.x > finish_line.x + finish_line.width ||
+			pos.x < finish_line.x || pos.x > finish_line.x + finish_line.width)
+			return;
+
+		side_before = previous.y - line_y;
+		side_now = pos.y - line_y;
+	}
+	else
+	{
+		float line_x = finish_line.x + finish_line.width / 2.0f;
+
+		if (previous.y < finish_line.y || previous.y > finish_line.y + finish_line.height ||
+			pos.y < finish_line.y || pos.y > finish_line.y + finish_line.height)
+			return;
+
+		side_before = previous.x - line_x;
+		side_now = pos.x - line_x;
+	}
+
+	// Crossing: before the line on one side, now on the other one
+	bool crossed = ((side_before < 0.0f) != (side_now < 0.0f));
+	if (!crossed)
+		return;
+	// 刚过“出​​发”（GO）标志后的那次经过不计入：因为车辆是在起跑线后方启动的
+	// The crossing just after the GO does not count: the car starts behind the line
+	if (distance_travelled > MIN_LAP_DISTANCE)
+	{
+		lap_time = (float)GetTime() - start_time;
+		race_state = RaceState::FINISHED;
+		LOG("Lap finished: %.3f s", lap_time);
+		// 停止车辆：在同一位置重新创建车辆时，其初始速度为零，
+		// 这样它就不会在显示结算界面时继续加速或滑行
+		// Stop the car: the same car created again in the same place starts with zero
+		// speed, so it does not keep accelerating / coasting behind the results screen
+		float x, y;
+		car->GetPosition(x, y);
+		car->Destroy(App->physics);
+		delete car;
+		car = new Car(App->physics, (int)x, (int)y, &player_skin);
+	}
+}
+// 格式化为“分:秒.毫秒”
+// "minutes:seconds.milliseconds" (example: 1:07.482)
+const char* ModuleGame::FormatLapTime(float seconds)
+{
+	if (seconds < 0.0f)
+		seconds = 0.0f;
+
+	int total_ms = (int)(seconds * 1000.0f + 0.5f);
+	int minutes = total_ms / 60000;
+	int secs = (total_ms / 1000) % 60;
+	int ms = total_ms % 1000;
+
+	return TextFormat("%d:%02d.%03d", minutes, secs, ms);
+}
+// 两个按钮的布局：居中排列，左右各一个
+// Place of the two buttons: in the middle, one on the left and one on the right
+void ModuleGame::LayoutResultButtons()
+{
+	const float button_width = 260.0f;
+	const float button_height = 70.0f;
+	const float gap = 40.0f;
+	const float y = SCREEN_HEIGHT / 2.0f + 90.0f;
+
+	restart_button = Rectangle{ SCREEN_WIDTH / 2.0f - button_width - gap / 2.0f, y, button_width, button_height };
+	quit_button = Rectangle{ SCREEN_WIDTH / 2.0f + gap / 2.0f, y, button_width, button_height };
+}
+// 简单的按钮：鼠标悬停时显示为黄色
+// Simple button: yellow when the mouse is on it
+static void DrawButton(Rectangle rect, const char* label)
+{
+	bool hovered = CheckCollisionPointRec(GetMousePosition(), rect);
+
+	DrawRectangleRec(rect, hovered ? YELLOW : Color{ 40, 40, 40, 230 });
+	DrawRectangleLinesEx(rect, 3.0f, hovered ? RAYWHITE : YELLOW);
+
+	int font_size = 32;
+	int width = MeasureText(label, font_size);
+	DrawText(label, (int)(rect.x + (rect.width - width) / 2.0f),
+		(int)(rect.y + (rect.height - font_size) / 2.0f), font_size,
+		hovered ? BLACK : RAYWHITE);
+}
+
+void ModuleGame::DrawResultsScreen()
+{
+	LayoutResultButtons();
+	// 覆盖全屏的深色遮罩
+	// Dark layer over the whole screen
+	DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Color{ 0, 0, 0, 200 });
+	// 标题
+	// Title
+	const char* title = "LAP TIME";
+	int title_size = 40;
+	DrawText(title, (SCREEN_WIDTH - MeasureText(title, title_size)) / 2, SCREEN_HEIGHT / 2 - 230, title_size, RAYWHITE);
+	// 单圈用时
+	// The time of the lap, very big
+	const char* time = FormatLapTime(lap_time);
+	int time_size = 150;
+	DrawText(time, (SCREEN_WIDTH - MeasureText(time, time_size)) / 2, SCREEN_HEIGHT / 2 - 180, time_size, YELLOW);
+	// Buttons
+	DrawButton(restart_button, "RESTART");
+	DrawButton(quit_button, "QUIT");
+
+	const char* hint = "R: restart     ESC: quit";
+	DrawText(hint, (SCREEN_WIDTH - MeasureText(hint, 20)) / 2, SCREEN_HEIGHT / 2 + 190, 20, LIGHTGRAY);
+}
+
 
 void ModuleGame::DrawGround() const
 {
@@ -272,7 +487,7 @@ void ModuleGame::DrawWalls() const
 	}
 }
 
-void ModuleGame::DrawHud() const
+void ModuleGame::DrawHud()
 {
 	float km_h = car->GetSpeed() * 3.6f;
 
@@ -284,6 +499,17 @@ void ModuleGame::DrawHud() const
 
 	if (car->IsDrifting())
 		DrawText("DRIFT", 500, SCREEN_HEIGHT - 50, 20, ORANGE);
+	// Lap timer (top of the screen): counts while racing, frozen on the results screen
+	const char* time_text;
+	if (race_state == RaceState::RACING)
+		time_text = TextFormat("TIME %s", FormatLapTime((float)GetTime() - start_time));
+	else if (race_state == RaceState::FINISHED)
+		time_text = TextFormat("TIME %s", FormatLapTime(lap_time));
+	else
+		time_text = "TIME 0:00.000";
+
+	DrawText(time_text, (SCREEN_WIDTH - MeasureText(time_text, 40)) / 2, 20, 40, RAYWHITE);
+
 
 
 	// Nitro bar
@@ -329,6 +555,9 @@ void ModuleGame::DrawHud() const
 		int font_size = 150;
 		DrawText(text, (SCREEN_WIDTH - MeasureText(text, font_size)) / 2, SCREEN_HEIGHT / 2 - 200, font_size, color);
 	}
+	// Results screen
+	if (race_state == RaceState::FINISHED)
+		DrawResultsScreen();
 
 	// On top of everything
 	if (show_help)

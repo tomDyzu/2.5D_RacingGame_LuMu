@@ -20,6 +20,9 @@ public:
 	ModuleAudio* audio;
 	ModulePhysics* physics;
 	ModuleGame* scene_intro;
+	// Set to true by the game (QUIT button / ESC) to close the window
+	// 由游戏（“退出”按钮 / ESC 键）设为 true，用于关闭窗口
+	bool quit = false;
 
 private:
 
