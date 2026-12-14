@@ -54,6 +54,10 @@ private:
 	// Results screen: big lap time + RESTART / QUIT buttons结算界面
 	void DrawResultsScreen();
 
+	// Best record: name + time, saved in "highscore.txt"最佳成绩存档
+	void LoadBestRecord();
+	bool SaveBestRecord() const;
+	void SubmitRecord();
 	// 幽灵对手（影子计时赛）：生成成绩 / 实时名次 / 排行榜 / 右上角面板 / 结算页表格
 	// Ghost rivals (ghost time attack): times, live ranking, table, panel
 	void CreateGhosts();
