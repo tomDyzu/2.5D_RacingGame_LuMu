@@ -6,7 +6,7 @@
 #include "Car.h"
 
 #include "raylib.h"
-#include <string>
+
 
 class ModuleGame : public Module
 {
@@ -41,10 +41,6 @@ private:
 
 	// Results screen: big lap time + RESTART / QUIT buttons结算界面
 	void DrawResultsScreen();
-	// Best record: name + time, saved in "highscore.txt"最佳成绩存档
-	void LoadBestRecord();
-	bool SaveBestRecord() const;
-	void SubmitRecord();
 
 	// Floor with lines: helps to see that the car moves
 	void DrawGround() const;
@@ -93,6 +89,7 @@ public:
 	float countdown; // seconds left until GO
 	float go_timer;  // seconds the "GO!" stays on the screen
 	unsigned int countdown_fx;
+	unsigned int engine_fx;
 
 	// Lap timer单圈计时器
 	float start_time;   // GetTime() when the race starts (the GO)比赛开始
@@ -111,16 +108,4 @@ public:
 	// Buttons of the results screen (screen pixels)// 结算界面上的按钮
 	Rectangle restart_button;
 	Rectangle quit_button;
-
-	// 结算页输入的名字
-	// Name typed on the results screen
-	std::string player_name;
-	bool name_submitted;   // ENTER pressed: the record is compared / saved 已按回车保存
-	bool record_beaten;    // this lap is faster than the saved one 是否超过上一位玩家
-
-	// 上一次的最佳成绩
-	// Best record of the previous games
-	std::string best_name;
-	float best_time;
-	bool has_best;
 };

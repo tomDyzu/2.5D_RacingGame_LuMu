@@ -8,8 +8,6 @@
 
 #include <math.h>
 #include <algorithm>
-#include <string>
-#include <fstream>
 
 // Space between the finish line and the front of the car (pixels)
 #define START_GAP 20
@@ -25,13 +23,6 @@
 // Minimum distance driven in the lap before coming back to "Inicio" counts as a lap (pixels)在返回“起点”（Inicio）之前，单圈内行驶的最小距离
 #define MIN_LAP_DISTANCE 3000.0f
 
-// 名字最大长度
-// Maximum number of letters of the name
-#define MAX_NAME_LENGTH 12
-
-// 最佳成绩存档（第 1 行名字，第 2 行时间）
-// File with the best record (line 1: name, line 2: time)
-#define BEST_RECORD_FILE "highscore.txt"
 
 // Walls ----------------------------------------------------------------------
 // Radius of the curves at the corners of the walls (pixels). Bigger: rounder corners
@@ -51,6 +42,7 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	countdown = 0.0f;
 	go_timer = 0.0f;
 	countdown_fx = 0;
+	engine_fx = 0;
 
 	// Lap timer单圈计时器
 	start_time = 0.0f;
@@ -67,15 +59,6 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	// Buttons of the results screen (placed every frame by LayoutResultButtons)结果界面上的按钮
 	restart_button = Rectangle{ 0.0f, 0.0f, 0.0f, 0.0f };
 	quit_button = Rectangle{ 0.0f, 0.0f, 0.0f, 0.0f };
-
-	// 名字和最佳成绩
-	// Name and best record
-	player_name = "";
-	name_submitted = false;
-	record_beaten = false;
-	best_name = "";
-	best_time = 0.0f;
-	has_best = false;
 }
 
 ModuleGame::~ModuleGame()
@@ -104,10 +87,7 @@ bool ModuleGame::Start()
 		LOG("Could not load the car skin: the car is drawn with rectangles");
 
 	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.wav");
-	// 读取上一次的最佳成绩
-	// Load the best record of the previous games
-	LoadBestRecord();
-
+	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.wav");
 	//终点线
 	// Finish line
 	has_finish_line = map.GetLayerBounds("Meta", finish_line);
@@ -206,6 +186,7 @@ void ModuleGame::ResetCar()
 	race_state = RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
+
 	// 单圈计时器及单圈检测重置为零
 	// Lap timer and lap detection back to zero
 	start_time = 0.0f;
@@ -213,12 +194,9 @@ void ModuleGame::ResetCar()
 	distance_travelled = 0.0f;
 	has_last_position = false;
 
-	// 新的一圈：名字可以重新输入
-	// New lap: the name can be typed / saved again
-	name_submitted = false;
-	record_beaten = false;
-
 	App->audio->StopFx(countdown_fx);
+	App->audio->StopFx(engine_fx);
+	App->audio->StopMusic();
 	UpdateCamera();
 }
 
@@ -233,8 +211,8 @@ update_status ModuleGame::PreUpdate()
 
 update_status ModuleGame::Update()
 {
-	// R: back to the start (not on the results screen: there "R" is a letter of the name)
-	if (IsKeyPressed(KEY_R) && race_state != RaceState::FINISHED)
+	// R: back to the start
+	if (IsKeyPressed(KEY_R))
 		ResetCar();
 
 	// P: show / hide the controls
@@ -251,6 +229,7 @@ update_status ModuleGame::Update()
 			race_state = RaceState::COUNTDOWN;
 			countdown = COUNTDOWN_TIME;
 			App->audio->PlayFx(countdown_fx);
+			App->audio->PlayFx(engine_fx);
 		}
 		break;
 
@@ -260,6 +239,8 @@ update_status ModuleGame::Update()
 		{
 			race_state = RaceState::RACING;
 			go_timer = GO_TEXT_TIME;
+			App->audio->StopFx(engine_fx);
+			App->audio->PlayMusic("Assets/Audio/Music/coche.wav");
 			// would count from the moment the program was launched)
 			start_time = (float)GetTime();
 			distance_travelled = 0.0f;
@@ -275,48 +256,19 @@ update_status ModuleGame::Update()
 		// One lap done? (leaves "Inicio" and comes back)
 		CheckLapFinish();
 		break;
+
 	case RaceState::FINISHED:
-		// Results screen: type the name, save the time, then RESTART / QUIT
+		// Results screen: RESTART / QUIT
 		LayoutResultButtons();
 
-		if (!name_submitted)
-		{
-			// 键盘输入的字母
-			// Letters typed with the keyboard
-			int pressed = 0;
-			while ((pressed = GetCharPressed()) > 0)
-			{
-				if (pressed >= 32 && pressed <= 126 && (int)player_name.size() < MAX_NAME_LENGTH)
-					player_name += (char)pressed;
-			}
+		if (IsKeyPressed(KEY_ESCAPE))
+			App->quit = true;
 
-			// 退格删除
-			// BACKSPACE deletes the last letter
-			if (IsKeyPressed(KEY_BACKSPACE) && !player_name.empty())
-				player_name.pop_back();
+		if (CheckCollisionPointRec(GetMousePosition(), restart_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+			ResetCar();
 
-			// 回车保存并与上一次的成绩比较
-			// ENTER saves the time and compares it with the previous record
-			if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER))
-				SubmitRecord();
-
-			if (IsKeyPressed(KEY_ESCAPE))
-				App->quit = true;
-		}
-		else
-		{
-			if (IsKeyPressed(KEY_R))
-				ResetCar();
-
-			if (IsKeyPressed(KEY_ESCAPE))
-				App->quit = true;
-
-			if (CheckCollisionPointRec(GetMousePosition(), restart_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-				ResetCar();
-
-			if (CheckCollisionPointRec(GetMousePosition(), quit_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-				App->quit = true;
-		}
+		if (CheckCollisionPointRec(GetMousePosition(), quit_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+			App->quit = true;
 		break;
 
 	}
@@ -451,7 +403,7 @@ void ModuleGame::LayoutResultButtons()
 	const float button_width = 260.0f;
 	const float button_height = 70.0f;
 	const float gap = 40.0f;
-	const float y = SCREEN_HEIGHT - 160.0f;
+	const float y = SCREEN_HEIGHT / 2.0f + 90.0f;
 
 	restart_button = Rectangle{ SCREEN_WIDTH / 2.0f - button_width - gap / 2.0f, y, button_width, button_height };
 	quit_button = Rectangle{ SCREEN_WIDTH / 2.0f + gap / 2.0f, y, button_width, button_height };
@@ -477,145 +429,23 @@ void ModuleGame::DrawResultsScreen()
 	LayoutResultButtons();
 	// 覆盖全屏的深色遮罩
 	// Dark layer over the whole screen
-	DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Color{ 0, 0, 0, 210 });
-
-	const int center_x = SCREEN_WIDTH / 2;
-
+	DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Color{ 0, 0, 0, 200 });
 	// 标题
 	// Title
 	const char* title = "LAP TIME";
-	DrawText(title, center_x - MeasureText(title, 40) / 2, 90, 40, RAYWHITE);
-
+	int title_size = 40;
+	DrawText(title, (SCREEN_WIDTH - MeasureText(title, title_size)) / 2, SCREEN_HEIGHT / 2 - 230, title_size, RAYWHITE);
 	// 单圈用时
 	// The time of the lap, very big
 	const char* time = FormatLapTime(lap_time);
-	DrawText(time, center_x - MeasureText(time, 150) / 2, 130, 150, YELLOW);
+	int time_size = 150;
+	DrawText(time, (SCREEN_WIDTH - MeasureText(time, time_size)) / 2, SCREEN_HEIGHT / 2 - 180, time_size, YELLOW);
+	// Buttons
+	DrawButton(restart_button, "RESTART");
+	DrawButton(quit_button, "QUIT");
 
-	if (!name_submitted)
-	{
-		// 时间下方：名字输入框
-		// Under the time: the name box
-		const char* label = "YOUR NAME";
-		DrawText(label, center_x - MeasureText(label, 26) / 2, 306, 26, RAYWHITE);
-
-		Rectangle box = { (float)center_x - 210.0f, 340.0f, 420.0f, 64.0f };
-		DrawRectangleRec(box, Color{ 20, 20, 20, 230 });
-		DrawRectangleLinesEx(box, 3.0f, YELLOW);
-
-		const int font_size = 36;
-		bool empty = player_name.empty();
-		const char* shown = empty ? "TYPE YOUR NAME" : player_name.c_str();
-		DrawText(shown, (int)box.x + 16, (int)(box.y + (box.height - font_size) / 2.0f), font_size,
-			empty ? DARKGRAY : RAYWHITE);
-
-		// 闪烁的光标
-		// Blinking cursor
-		if (((int)(GetTime() * 2.0)) % 2 == 0)
-		{
-			int cursor_x = (int)box.x + 16 + (empty ? 0 : MeasureText(player_name.c_str(), font_size));
-			DrawRectangle(cursor_x, (int)box.y + 14, 3, font_size + 6, YELLOW);
-		}
-
-		const char* hint = "ENTER: save your time        ESC: quit";
-		DrawText(hint, center_x - MeasureText(hint, 20) / 2, 424, 20, LIGHTGRAY);
-	}
-	else
-	{
-		// 有没有超过上一位玩家
-		// Beat the previous player or not
-		const char* message = record_beaten
-			? "YOU BEAT THE PREVIOUS PLAYER!"
-			: "SORRY, YOU DID NOT BEAT THE PREVIOUS PLAYER";
-		DrawText(message, center_x - MeasureText(message, 30) / 2, 316, 30,
-			record_beaten ? GREEN : ORANGE);
-
-		if (has_best)
-		{
-			const char* best = TextFormat("BEST: %s    %s", best_name.c_str(), FormatLapTime(best_time));
-			DrawText(best, center_x - MeasureText(best, 26) / 2, 368, 26, RAYWHITE);
-		}
-
-		// Buttons
-		DrawButton(restart_button, "RESTART");
-		DrawButton(quit_button, "QUIT");
-
-		const char* hint = "R: restart     ESC: quit";
-		DrawText(hint, center_x - MeasureText(hint, 20) / 2, (int)restart_button.y + 86, 20, LIGHTGRAY);
-	}
-}
-
-// 读取最佳成绩存档
-// Load the best record from the file
-void ModuleGame::LoadBestRecord()
-{
-	std::ifstream file(BEST_RECORD_FILE);
-	if (!file.is_open())
-	{
-		has_best = false;
-		return;
-	}
-
-	std::string name;
-	float time = 0.0f;
-	if (std::getline(file, name) && (file >> time))
-	{
-		best_name = name;
-		best_time = time;
-		has_best = true;
-		LOG("Best record loaded: %s %.3f s", best_name.c_str(), best_time);
-	}
-	else
-	{
-		has_best = false;
-	}
-
-	file.close();
-}
-
-// 把最佳成绩写进文件
-// Write the best record in the file
-bool ModuleGame::SaveBestRecord() const
-{
-	std::ofstream file(BEST_RECORD_FILE);
-	if (!file.is_open())
-	{
-		LOG("Could not save the record in %s", BEST_RECORD_FILE);
-		return false;
-	}
-
-	file << best_name << "\n" << best_time << "\n";
-	file.close();
-
-	LOG("Best record saved: %s %.3f s", best_name.c_str(), best_time);
-	return true;
-}
-
-// 结算页按回车：和上一次的成绩比较，只有更快才覆盖
-// ENTER on the results screen: only a faster time overwrites the saved record
-void ModuleGame::SubmitRecord()
-{
-	if (player_name.empty())
-		player_name = "PLAYER";
-
-	if (!has_best || lap_time < best_time)
-	{
-		// 超过上一位玩家（或者还没有记录）
-		// Better than the previous player (or there is no record yet)
-		best_name = player_name;
-		best_time = lap_time;
-		has_best = true;
-		record_beaten = true;
-		SaveBestRecord();
-	}
-	else
-	{
-		// 没有超过：文件保持原样
-		// Not better: the file is not touched
-		record_beaten = false;
-	}
-
-	name_submitted = true;
-	LOG("Record submitted: %s %.3f s (beaten: %d)", player_name.c_str(), lap_time, (int)record_beaten);
+	const char* hint = "R: restart     ESC: quit";
+	DrawText(hint, (SCREEN_WIDTH - MeasureText(hint, 20)) / 2, SCREEN_HEIGHT / 2 + 190, 20, LIGHTGRAY);
 }
 
 
