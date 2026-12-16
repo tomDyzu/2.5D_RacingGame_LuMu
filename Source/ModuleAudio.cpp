@@ -9,6 +9,7 @@
 ModuleAudio::ModuleAudio(Application* app, bool start_enabled) : Module(app, start_enabled)
 {
 	fx_count = 0;
+	loop_count = 0;
 	music = Music{ 0 };
 }
 
@@ -47,6 +48,13 @@ bool ModuleAudio::CleanUp()
 		UnloadMusicStream(music);
 	}
 
+	for (unsigned int i = 0; i < loop_count; i++)
+	{
+		StopMusicStream(loops[i]);
+		UnloadMusicStream(loops[i]);
+	}
+	loop_count = 0;
+
     CloseAudioDevice();
 
 	return true;
@@ -55,10 +63,13 @@ bool ModuleAudio::CleanUp()
 update_status ModuleAudio::Update()
 {
 	UpdateMusicStream(music);
+	for (unsigned int i = 0; i < loop_count; i++)
+	{
+		UpdateMusicStream(loops[i]);
+	}
 	return UPDATE_CONTINUE;
 }
 
-// NOVA
 void ModuleAudio::StopMusic()
 {
 	if (IsMusicReady(music))
@@ -66,6 +77,15 @@ void ModuleAudio::StopMusic()
 		StopMusicStream(music);
 		UnloadMusicStream(music);
 		music = Music{ 0 };
+	}
+}
+
+void ModuleAudio::SetMusicLevel(float volume, float pitch)
+{
+	if (IsMusicReady(music))
+	{
+		SetMusicVolume(music, volume);
+		SetMusicPitch(music, pitch);
 	}
 }
 
@@ -125,4 +145,45 @@ void ModuleAudio::StopFx(unsigned int id)
 {
 	if (IsEnabled() && id > 0 && id <= fx_count)
 		StopSound(fx[id - 1]);
+}
+
+unsigned int ModuleAudio::LoadLoop(const char* path)
+{
+	if (IsEnabled() == false || loop_count >= MAX_LOOPS)
+		return 0;
+
+	Music loop = LoadMusicStream(path);
+
+	if (!IsMusicReady(loop))
+	{
+		LOG("Cannot load loop: %s", path);
+		return 0;
+	}
+
+	loop.looping = true;
+	SetMusicVolume(loop, 0.0f);
+	loops[loop_count++] = loop;
+
+	return loop_count;
+}
+
+void ModuleAudio::PlayLoop(unsigned int id)
+{
+	if (IsEnabled() && id > 0 && id <= loop_count)
+		PlayMusicStream(loops[id - 1]);
+}
+
+void ModuleAudio::StopLoop(unsigned int id)
+{
+	if (IsEnabled() && id > 0 && id <= loop_count)
+		StopMusicStream(loops[id - 1]);
+}
+
+void ModuleAudio::SetLoopLevel(unsigned int id, float volume, float pitch)
+{
+	if (IsEnabled() && id > 0 && id <= loop_count)
+	{
+		SetMusicVolume(loops[id - 1], volume);
+		SetMusicPitch(loops[id - 1], pitch);
+	}
 }

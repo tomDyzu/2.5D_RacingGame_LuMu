@@ -79,6 +79,9 @@ private:
 	void DrawHelp() const;
 	void UpdateCamera();
 
+	void UpdateEngineSound(float dt);
+	void UpdateSkidSound(float dt);
+
 public:
 	TileMap map;
 
@@ -116,6 +119,10 @@ public:
 	float go_timer;  // seconds the "GO!" stays on the screen
 	unsigned int countdown_fx;
 	unsigned int engine_fx;
+	float engine_volume;
+	unsigned int skid_loop;
+	float skid_volume;
+	unsigned int goal_fx;
 
 	// Lap timer单圈计时器
 	float start_time;   // GetTime() when the race starts (the GO)比赛开始

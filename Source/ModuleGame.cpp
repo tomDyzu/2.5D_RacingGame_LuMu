@@ -19,6 +19,15 @@
 #define BEEP_1_TIME 2.00f
 #define COUNTDOWN_TIME 2.94f
 #define GO_TEXT_TIME 1.10f
+#define ENGINE_VOLUME_MAX 1.0f
+#define ENGINE_VOLUME_CURVE 0.7f
+#define ENGINE_VOLUME_SMOOTH 5.0f
+
+#define SKID_MIN_SPEED 2.0f
+#define SKID_VOLUME_MIN 0.25f
+#define SKID_VOLUME_MAX 0.90f
+#define SKID_ATTACK 14.0f
+#define SKID_RELEASE 7.0f
 
 // Camera zoom: 1.0 = normal, bigger = closer (everything looks bigger), smaller = see more of the map
 #define CAMERA_ZOOM 0.65f
@@ -61,6 +70,11 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	countdown = 0.0f;
 	go_timer = 0.0f;
 	countdown_fx = 0;
+	engine_fx = 0;
+	engine_volume = 0.0f;
+	skid_loop = 0;
+	skid_volume = 0.0f;
+	goal_fx = 0;
 
 	// Lap timer单圈计时器
 	start_time = 0.0f;
@@ -148,6 +162,9 @@ bool ModuleGame::Start()
 		LOG("Could not load the car skin: the car is drawn with rectangles");
 
 	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.wav");
+	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.wav");
+	goal_fx = App->audio->LoadFx("Assets/Audio/Fx/goal.wav");
+	skid_loop = App->audio->LoadLoop("Assets/Audio/Fx/derrape_loop.wav");
 	// 读取上一次的最佳成绩
 	// Load the best record of the previous games
 	LoadBestRecord();
@@ -267,6 +284,10 @@ void ModuleGame::ResetCar()
 	CreateGhosts();
 
 	App->audio->StopFx(countdown_fx);
+	App->audio->StopFx(engine_fx);
+	App->audio->StopMusic();
+	App->audio->StopLoop(skid_loop);
+	skid_volume = 0.0f;
 	UpdateCamera();
 }
 
@@ -299,6 +320,7 @@ update_status ModuleGame::Update()
 			race_state = RaceState::COUNTDOWN;
 			countdown = COUNTDOWN_TIME;
 			App->audio->PlayFx(countdown_fx);
+			App->audio->PlayFx(engine_fx);
 		}
 		break;
 
@@ -308,6 +330,12 @@ update_status ModuleGame::Update()
 		{
 			race_state = RaceState::RACING;
 			go_timer = GO_TEXT_TIME;
+			App->audio->StopFx(engine_fx);
+			App->audio->PlayMusic("Assets/Audio/Music/coche.wav");
+			engine_volume = 0.0f;
+			App->audio->SetMusicLevel(0.0f);
+			App->audio->SetLoopLevel(skid_loop, 0.0f);
+			App->audio->PlayLoop(skid_loop);
 			// would count from the moment the program was launched)
 			start_time = (float)GetTime();
 			distance_travelled = 0.0f;
@@ -317,6 +345,8 @@ update_status ModuleGame::Update()
 
 	case RaceState::RACING:
 		car->Update();
+		UpdateEngineSound(dt);
+		UpdateSkidSound(dt);
 		if (go_timer > 0.0f)
 			go_timer -= dt;
 		//是否完成了一圈
@@ -395,6 +425,53 @@ update_status ModuleGame::PostUpdate()
 	return UPDATE_CONTINUE;
 }
 
+// silence when the car is stopped, full volume at top speed
+void ModuleGame::UpdateEngineSound(float dt)
+{
+	float ratio = fabsf(car->GetSpeed()) / Car::top_speed;   // 0.0 .. 1.0
+	if (ratio > 1.0f)
+		ratio = 1.0f;                                        // nitro: don't go over the maximum
+
+	float target = ENGINE_VOLUME_MAX * powf(ratio, ENGINE_VOLUME_CURVE);
+
+	// Move little by little towards the target: no sudden jumps
+	float step = ENGINE_VOLUME_SMOOTH * dt;
+	if (step > 1.0f)
+		step = 1.0f;
+	engine_volume += (target - engine_volume) * step;
+
+	if (engine_volume < 0.01f)
+		engine_volume = 0.0f;                                // stopped, completely silent
+
+	App->audio->SetMusicLevel(engine_volume, 0.8f + 0.4f * ratio);
+}
+
+// Skid: silent unless drifting. The faster the louder and the higher the pitch
+void ModuleGame::UpdateSkidSound(float dt)
+{
+	float ratio = (car->GetSpeed() - SKID_MIN_SPEED) / (Car::top_speed - SKID_MIN_SPEED);
+	if (ratio < 0.0f)
+		ratio = 0.0f;
+	if (ratio > 1.0f)
+		ratio = 1.0f;
+
+	float target = 0.0f;
+	if (car->IsDrifting())
+		target = SKID_VOLUME_MIN + (SKID_VOLUME_MAX - SKID_VOLUME_MIN) * powf(ratio, 0.7f);
+
+	// Rises fast and falls slower: no sudden jumps
+	float rate = (target > skid_volume) ? SKID_ATTACK : SKID_RELEASE;
+	float step = rate * dt;
+	if (step > 1.0f)
+		step = 1.0f;
+	skid_volume += (target - skid_volume) * step;
+
+	if (skid_volume < 0.01f)
+		skid_volume = 0.0f;
+
+	App->audio->SetLoopLevel(skid_loop, skid_volume, 0.9f + 0.25f * ratio);
+}
+
 void ModuleGame::UpdateCamera()
 {
 	float x, y;
@@ -470,6 +547,9 @@ void ModuleGame::CheckLapFinish()
 	{
 		lap_time = (float)GetTime() - start_time;
 		race_state = RaceState::FINISHED;
+		App->audio->StopMusic();
+		App->audio->StopLoop(skid_loop);
+		App->audio->PlayFx(goal_fx);
 		LOG("Lap finished: %.3f s", lap_time);
 		// 停止车辆：在同一位置重新创建车辆时，其初始速度为零，
 		// 冲线：幽灵的成绩就是它们真正的成绩，名次锁定
