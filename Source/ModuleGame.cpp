@@ -29,6 +29,11 @@
 #define SKID_ATTACK 14.0f
 #define SKID_RELEASE 7.0f
 
+// Background music (tokyoDrift_loop.wav)
+#define MUSIC_VOLUME 0.15f          // 0.0 .. 1.0: low enough to hear the engine, skid and goal well
+#define MUSIC_FADE_IN_TIME 1.5f     // seconds to reach the volume after the GO
+#define MUSIC_FADE_OUT_TIME 0.6f    // seconds to fade out when the lap ends
+
 // Camera zoom: 1.0 = normal, bigger = closer (everything looks bigger), smaller = see more of the map
 #define CAMERA_ZOOM 0.65f
 // Minimum distance driven in the lap before coming back to "Inicio" counts as a lap (pixels)在返回“起点”（Inicio）之前，单圈内行驶的最小距离
@@ -74,6 +79,9 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	engine_volume = 0.0f;
 	skid_loop = 0;
 	skid_volume = 0.0f;
+	music_loop = 0;
+	music_volume = 0.0f;
+	music_playing = false;
 	goal_fx = 0;
 
 	// Lap timer单圈计时器
@@ -165,6 +173,7 @@ bool ModuleGame::Start()
 	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.wav");
 	goal_fx = App->audio->LoadFx("Assets/Audio/Fx/goal.wav");
 	skid_loop = App->audio->LoadLoop("Assets/Audio/Fx/derrape_loop.wav");
+	music_loop = App->audio->LoadLoop("Assets/Audio/Music/tokyoDrift_loop.wav");
 	// 读取上一次的最佳成绩
 	// Load the best record of the previous games
 	LoadBestRecord();
@@ -288,6 +297,9 @@ void ModuleGame::ResetCar()
 	App->audio->StopMusic();
 	App->audio->StopLoop(skid_loop);
 	skid_volume = 0.0f;
+	App->audio->StopLoop(music_loop);
+	music_volume = 0.0f;
+	music_playing = false;
 	UpdateCamera();
 }
 
@@ -336,6 +348,10 @@ update_status ModuleGame::Update()
 			App->audio->SetMusicLevel(0.0f);
 			App->audio->SetLoopLevel(skid_loop, 0.0f);
 			App->audio->PlayLoop(skid_loop);
+			music_volume = 0.0f;
+			App->audio->SetLoopLevel(music_loop, 0.0f);
+			App->audio->PlayLoop(music_loop);
+			music_playing = true;
 			// would count from the moment the program was launched)
 			start_time = (float)GetTime();
 			distance_travelled = 0.0f;
@@ -402,6 +418,9 @@ update_status ModuleGame::Update()
 		break;
 
 	}
+
+	UpdateBackgroundMusic(dt);      // fade in / fade out de la música
+
 
 	// Draw (world pixels) ------------------------------------------------------
 	const Camera2D& camera = App->renderer->camera_2d;
@@ -470,6 +489,39 @@ void ModuleGame::UpdateSkidSound(float dt)
 		skid_volume = 0.0f;
 
 	App->audio->SetLoopLevel(skid_loop, skid_volume, 0.9f + 0.25f * ratio);
+}
+
+// Background music: fades in after the GO, fades out when the lap ends
+void ModuleGame::UpdateBackgroundMusic(float dt)
+{
+	if (!music_playing)
+		return;
+
+	float target = (race_state == RaceState::RACING) ? MUSIC_VOLUME : 0.0f;
+	float speed = MUSIC_VOLUME / ((target > music_volume) ? MUSIC_FADE_IN_TIME : MUSIC_FADE_OUT_TIME);   // volume per second
+
+	if (music_volume < target)
+	{
+		music_volume += speed * dt;
+		if (music_volume > target)
+			music_volume = target;
+	}
+	else if (music_volume > target)
+	{
+		music_volume -= speed * dt;
+		if (music_volume < target)
+			music_volume = target;
+	}
+
+	// Faded out completely: stop the stream
+	if (target == 0.0f && music_volume <= 0.0f)
+	{
+		App->audio->StopLoop(music_loop);
+		music_playing = false;
+		return;
+	}
+
+	App->audio->SetLoopLevel(music_loop, music_volume);
 }
 
 void ModuleGame::UpdateCamera()

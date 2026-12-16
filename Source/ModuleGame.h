@@ -81,6 +81,7 @@ private:
 
 	void UpdateEngineSound(float dt);
 	void UpdateSkidSound(float dt);
+	void UpdateBackgroundMusic(float dt);
 
 public:
 	TileMap map;
@@ -122,6 +123,9 @@ public:
 	float engine_volume;
 	unsigned int skid_loop;
 	float skid_volume;
+	unsigned int music_loop;
+	float music_volume;
+	bool music_playing;
 	unsigned int goal_fx;
 
 	// Lap timer单圈计时器
