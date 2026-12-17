@@ -220,16 +220,16 @@ bool ModuleGame::Start()
 		"Assets/Texture/tire_left.png", "Assets/Texture/tire_right.png"))
 		LOG("Could not load the car skin: the car is drawn with rectangles");
 
-	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.wav");
-	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.wav");
-	goal_fx = App->audio->LoadFx("Assets/Audio/Fx/goal.wav");
-	skid_loop = App->audio->LoadLoop("Assets/Audio/Fx/derrape_loop.wav");
-	nitro_start_fx = App->audio->LoadFx("Assets/Audio/Fx/nitro_start.wav");
-	nitro_loop = App->audio->LoadLoop("Assets/Audio/Fx/nitro_loop.wav");
-	crash_fx[0] = App->audio->LoadFx("Assets/Audio/Fx/carCrash1.wav");
-	crash_fx[1] = App->audio->LoadFx("Assets/Audio/Fx/carCrash2.wav");
-	crash_fx[2] = App->audio->LoadFx("Assets/Audio/Fx/carCrash3.wav");
-	music_loop = App->audio->LoadLoop("Assets/Audio/Music/tokyoDrift_loop.wav");
+	countdown_fx = App->audio->LoadFx("Assets/Audio/Fx/231count.mp3");
+	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.mp3");
+	goal_fx = App->audio->LoadFx("Assets/Audio/Fx/goal.mp3");
+	skid_loop = App->audio->LoadLoop("Assets/Audio/Fx/derrape_loop.mp3");
+	nitro_start_fx = App->audio->LoadFx("Assets/Audio/Fx/nitro_start.mp3");
+	nitro_loop = App->audio->LoadLoop("Assets/Audio/Fx/nitro_loop.mp3");
+	crash_fx[0] = App->audio->LoadFx("Assets/Audio/Fx/carCrash1.mp3");
+	crash_fx[1] = App->audio->LoadFx("Assets/Audio/Fx/carCrash2.mp3");
+	crash_fx[2] = App->audio->LoadFx("Assets/Audio/Fx/carCrash3.mp3");
+	music_loop = App->audio->LoadLoop("Assets/Audio/Music/tokyoDrift_loop.mp3");
 	// 读取上一次的最佳成绩
 	// Load the best record of the previous games
 	LoadBestRecord();
@@ -422,7 +422,7 @@ update_status ModuleGame::Update()
 			race_state = RaceState::RACING;
 			go_timer = GO_TEXT_TIME;
 			App->audio->StopFx(engine_fx);
-			App->audio->PlayMusic("Assets/Audio/Music/coche.wav");
+			App->audio->PlayMusic("Assets/Audio/Music/coche.mp3");
 			engine_volume = 0.0f;
 			App->audio->SetMusicLevel(0.0f);
 			App->audio->SetLoopLevel(skid_loop, 0.0f);
