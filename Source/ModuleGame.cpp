@@ -24,13 +24,13 @@
 #define ENGINE_VOLUME_SMOOTH 5.0f
 
 #define SKID_MIN_SPEED 2.0f
-#define SKID_VOLUME_MIN 0.25f
-#define SKID_VOLUME_MAX 0.90f
+#define SKID_VOLUME_MIN 0.16f
+#define SKID_VOLUME_MAX 0.32f
 #define SKID_ATTACK 14.0f
 #define SKID_RELEASE 7.0f
 
 // Background music (tokyoDrift_loop.wav)
-#define MUSIC_VOLUME 0.15f          // 0.0 .. 1.0: low enough to hear the engine, skid and goal well
+#define MUSIC_VOLUME 0.22f          // 0.0 .. 1.0: low enough to hear the engine, skid and goal well
 #define MUSIC_FADE_IN_TIME 1.5f     // seconds to reach the volume after the GO
 #define MUSIC_FADE_OUT_TIME 0.6f    // seconds to fade out when the lap ends
 
