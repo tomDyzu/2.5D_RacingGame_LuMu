@@ -58,6 +58,12 @@
 // Maximum number of letters of the name
 #define MAX_NAME_LENGTH 12
 
+// Time trial: the ghost is the lap of the best time (binary file next to highscore.txt)
+#define REPLAY_FILE "ghost.dat"
+#define REPLAY_SAMPLE_INTERVAL (1.0f / 30.0f)   // seconds between two recorded moments
+#define REPLAY_MAX_SAMPLES 100000
+#define GHOST_ALPHA 0.45f                       // 1.0 = solid, smaller = more transparent
+
 // 排行榜存档：每个玩家两行（第 1 行名字，第 2 行时间），从快到慢
 // Leaderboard file: two lines per player (name, then time), fastest first
 // (an old file with only one record still works: it is a list of one)
@@ -139,6 +145,9 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	player_name = "";
 	name_submitted = false;
 	record_beaten = false;
+	time_trial = false;
+	has_replay = false;
+	replay_time = 0.0f;
 	best_name = "";
 	best_time = 0.0f;
 	has_best = false;
@@ -249,7 +258,8 @@ bool ModuleGame::Start()
 	//Treat each cell in the 'gas' layer as an acceleration point, and load 'gas.png'.
 	LoadGasPickups();
 	FindStartPositions();
-	ResetCar();
+	LoadReplay();
+	ResetCar(true);
 
 	return true;
 }
@@ -311,7 +321,7 @@ void ModuleGame::FindStartPositions()
 	LOG("Start grid: %d positions", (int)start_positions.size());
 }
 
-void ModuleGame::ResetCar()
+void ModuleGame::ResetCar(bool show_menu)
 {
 	if (car != NULL)
 	{
@@ -322,7 +332,7 @@ void ModuleGame::ResetCar()
 	// The player starts last: the position farthest from the finish line
 	const Vector2& start = start_positions.back();
 	car = new Car(App->physics, (int)start.x, (int)start.y, &player_skin);
-	race_state = RaceState::WAITING;
+	race_state = show_menu ? RaceState::MODE_SELECT : RaceState::WAITING;
 	countdown = 0.0f;
 	go_timer = 0.0f;
 	// 单圈计时器及单圈检测重置为零
@@ -336,6 +346,7 @@ void ModuleGame::ResetCar()
 	// New lap: the name can be typed / saved again
 	name_submitted = false;
 	record_beaten = false;
+	run_replay.clear();
 
 	// 每一局重新生成 3 个幽灵的成绩
 	// New ghost times for every race
@@ -372,7 +383,7 @@ update_status ModuleGame::PreUpdate()
 update_status ModuleGame::Update()
 {
 	// R: back to the start (not on the results screen: there "R" is a letter of the name)
-	if (IsKeyPressed(KEY_R) && race_state != RaceState::FINISHED)
+	if (IsKeyPressed(KEY_R) && race_state != RaceState::FINISHED && race_state != RaceState::MODE_SELECT)
 		ResetCar();
 
 	// P: show / hide the controls
@@ -383,7 +394,18 @@ update_status ModuleGame::Update()
 	float dt = GetFrameTime();
 	switch (race_state)
 	{
+	case RaceState::MODE_SELECT:
+		UpdateModeMenu();
+		break;
+	
 	case RaceState::WAITING:
+		// M: back to the menu to change the mode
+		if (IsKeyPressed(KEY_M))
+		{
+			race_state = RaceState::MODE_SELECT;
+			break;
+		}
+
 		if (IsKeyPressed(KEY_SPACE))
 		{
 			race_state = RaceState::COUNTDOWN;
@@ -418,6 +440,7 @@ update_status ModuleGame::Update()
 
 	case RaceState::RACING:
 		car->Update();
+		RecordReplay();
 		UpdateEngineSound(dt);
 		UpdateSkidSound(dt);
 		UpdateCrashSound(dt);
@@ -465,13 +488,13 @@ update_status ModuleGame::Update()
 		else
 		{
 			if (IsKeyPressed(KEY_R))
-				ResetCar();
+				ResetCar(true);
 
 			if (IsKeyPressed(KEY_ESCAPE))
 				App->quit = true;
 
 			if (CheckCollisionPointRec(GetMousePosition(), restart_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-				ResetCar();
+				ResetCar(true);
 
 			if (CheckCollisionPointRec(GetMousePosition(), quit_button) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
 				App->quit = true;
@@ -491,6 +514,7 @@ update_status ModuleGame::Update()
 	map.DrawLayer("Meta", camera);
 	DrawWalls();
 	DrawGas();
+	DrawReplayGhost();
 	car->Draw();
 	// 注意：DrawGasFloatingTexts() 必须在 DrawHud() 里画（屏幕坐标），
 	// 放在这里会用世界坐标，右下角的框会被镜头放大/跑偏
@@ -968,6 +992,218 @@ void ModuleGame::DrawResultsScreen()
 	}
 }
 
+// Time trial -------------------------------------------------------------------------
+
+// Position of the 2 buttons of the mode menu (screen pixels)
+#define MODE_BUTTON_WIDTH 460.0f
+#define MODE_BUTTON_HEIGHT 80.0f
+
+static Rectangle ModeButtonRect(int index)
+{
+	return Rectangle{ SCREEN_WIDTH / 2.0f - MODE_BUTTON_WIDTH / 2.0f, 320.0f + index * 160.0f, MODE_BUTTON_WIDTH, MODE_BUTTON_HEIGHT };
+}
+
+// Same look as the buttons of the results screen: yellow when it is the selected one
+static void DrawModeButton(Rectangle rect, const char* label, bool selected)
+{
+	DrawRectangleRec(rect, selected ? YELLOW : Color{ 40, 40, 40, 230 });
+	DrawRectangleLinesEx(rect, 3.0f, selected ? RAYWHITE : YELLOW);
+
+	int font_size = 32;
+	int width = MeasureText(label, font_size);
+	DrawText(label, (int)(rect.x + (rect.width - width) / 2.0f),
+		(int)(rect.y + (rect.height - font_size) / 2.0f), font_size,
+		selected ? BLACK : RAYWHITE);
+}
+
+// W / S (or arrows) change the mode, ENTER / SPACE or a click confirm
+void ModuleGame::UpdateModeMenu()
+{
+	if (IsKeyPressed(KEY_W) || IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_S) || IsKeyPressed(KEY_DOWN))
+		time_trial = !time_trial;
+
+	// Mouse: the button under the pointer gets selected, a click confirms
+	Vector2 mouse = GetMousePosition();
+	Vector2 moved = GetMouseDelta();
+	for (int i = 0; i < 2; ++i)
+	{
+		if (!CheckCollisionPointRec(mouse, ModeButtonRect(i)))
+			continue;
+
+		if (moved.x != 0.0f || moved.y != 0.0f)
+			time_trial = (i == 1);
+
+		if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+		{
+			time_trial = (i == 1);
+			race_state = RaceState::WAITING;
+			return;
+		}
+	}
+
+	if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_SPACE))
+		race_state = RaceState::WAITING;
+}
+
+void ModuleGame::DrawModeMenu() const
+{
+	// Dark layer over the whole screen, like the results screen
+	DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Color{ 0, 0, 0, 210 });
+
+	const int center_x = SCREEN_WIDTH / 2;
+
+	const char* title = "SELECT MODE";
+	DrawText(title, center_x - MeasureText(title, 40) / 2, 200, 40, RAYWHITE);
+
+	Rectangle normal_button = ModeButtonRect(0);
+	Rectangle trial_button = ModeButtonRect(1);
+	DrawModeButton(normal_button, "NORMAL", !time_trial);
+	DrawModeButton(trial_button, "TIME TRIAL", time_trial);
+
+	// Under every button: what it is
+	const char* normal_text = "STANDARD LAP, NO GHOST";
+	DrawText(normal_text, center_x - MeasureText(normal_text, 20) / 2, (int)(normal_button.y + normal_button.height) + 16, 20, LIGHTGRAY);
+
+	const char* trial_text = "NO GHOST YET - SET A NEW RECORD TO CREATE ONE";
+	Color trial_color = LIGHTGRAY;
+	if (has_replay)
+	{
+		trial_text = TextFormat("RACE THE GHOST OF %s  %s", best_name.c_str(), FormatLapTime(replay_time));
+		trial_color = YELLOW;
+	}
+	DrawText(trial_text, center_x - MeasureText(trial_text, 20) / 2, (int)(trial_button.y + trial_button.height) + 16, 20, trial_color);
+
+	const char* hint = "W / S: choose        ENTER or SPACE: confirm";
+	DrawText(hint, center_x - MeasureText(hint, 20) / 2, (int)(trial_button.y + trial_button.height) + 90, 20, LIGHTGRAY);
+}
+
+// While racing: remember where the car is, 30 times per second
+void ModuleGame::RecordReplay()
+{
+	float elapsed = (float)GetTime() - start_time;
+	if (!run_replay.empty() && elapsed - run_replay.back().time < REPLAY_SAMPLE_INTERVAL)
+		return;
+
+	CarSample sample;
+	sample.time = elapsed;
+	car->GetPosition(sample.x, sample.y);
+	sample.angle = car->chassis->body->GetAngle();
+	sample.steer = car->steer_angle;
+	run_replay.push_back(sample);
+}
+
+// Where the ghost is at t seconds after the GO (between two recorded moments)
+bool ModuleGame::GetReplaySample(float t, CarSample& out) const
+{
+	if (best_replay.empty())
+		return false;
+
+	if (t <= best_replay.front().time)
+	{
+		out = best_replay.front();
+		return true;
+	}
+	if (t >= best_replay.back().time)
+	{
+		out = best_replay.back();
+		return true;
+	}
+
+	// First moment after t
+	std::vector<CarSample>::const_iterator next = std::upper_bound(best_replay.begin(), best_replay.end(), t,
+		[](float value, const CarSample& sample) { return value < sample.time; });
+	const CarSample& b = *next;
+	const CarSample& a = *(next - 1);
+
+	float k = (t - a.time) / (b.time - a.time);
+	out.time = t;
+	out.x = a.x + (b.x - a.x) * k;
+	out.y = a.y + (b.y - a.y) * k;
+	out.angle = a.angle + (b.angle - a.angle) * k;
+	out.steer = a.steer + (b.steer - a.steer) * k;
+	return true;
+}
+
+// Transparent car: waits on the grid until the GO, then drives its lap. It is only a drawing:
+// no physics body (the player can not hit it) and no sound
+void ModuleGame::DrawReplayGhost() const
+{
+	if (!time_trial || !has_replay)
+		return;
+
+	float t = 0.0f;
+	if (race_state == RaceState::RACING)
+	{
+		t = (float)GetTime() - start_time;
+		if (t > replay_time)
+			return;                 // the ghost already finished its lap
+	}
+	else if (race_state != RaceState::WAITING && race_state != RaceState::COUNTDOWN)
+		return;
+
+	CarSample sample;
+	if (GetReplaySample(t, sample))
+		Car::DrawGhost(&player_skin, sample, GHOST_ALPHA);
+}
+
+// ghost.dat: "GHT1", lap time, number of moments, and the moments
+void ModuleGame::SaveReplay() const
+{
+	std::ofstream file(REPLAY_FILE, std::ios::binary);
+	if (!file.is_open())
+	{
+		LOG("Could not save the ghost in %s", REPLAY_FILE);
+		return;
+	}
+
+	const char magic[4] = { 'G', 'H', 'T', '1' };
+	unsigned int count = (unsigned int)best_replay.size();
+	file.write(magic, 4);
+	file.write((const char*)&replay_time, sizeof(float));
+	file.write((const char*)&count, sizeof(unsigned int));
+	file.write((const char*)best_replay.data(), count * sizeof(CarSample));
+	file.close();
+
+	LOG("Ghost saved: %d moments, %.3f s", (int)count, replay_time);
+}
+
+// The ghost only counts if it is the lap of the best time of the leaderboard
+void ModuleGame::LoadReplay()
+{
+	has_replay = false;
+	best_replay.clear();
+
+	std::ifstream file(REPLAY_FILE, std::ios::binary);
+	if (!file.is_open() || !has_best)
+		return;
+
+	char magic[4] = { 0, 0, 0, 0 };
+	float duration = 0.0f;
+	unsigned int count = 0;
+	file.read(magic, 4);
+	file.read((char*)&duration, sizeof(float));
+	file.read((char*)&count, sizeof(unsigned int));
+
+	if (!file || magic[0] != 'G' || magic[1] != 'H' || magic[2] != 'T' || magic[3] != '1')
+		return;
+	if (count < 2 || count > REPLAY_MAX_SAMPLES)
+		return;
+
+	// highscore.txt keeps a few decimals only: compare with a small margin
+	if (fabsf(duration - best_time) > 0.001f)
+		return;
+
+	std::vector<CarSample> samples(count);
+	file.read((char*)samples.data(), count * sizeof(CarSample));
+	if (!file)
+		return;
+
+	best_replay = samples;
+	replay_time = duration;
+	has_replay = true;
+	LOG("Ghost loaded: %d moments, %.3f s", (int)count, duration);
+}
+
 // 读取最佳成绩存档
 // Load the best record from the file
 void ModuleGame::LoadBestRecord()
@@ -1085,6 +1321,15 @@ void ModuleGame::SubmitRecord()
 	// The file is only written when the leaderboard changed
 	if (changed)
 		SaveBestRecord();
+
+	// New best time: this lap is the new ghost of the time trial
+	if (record_beaten)
+	{
+		best_replay = run_replay;
+		replay_time = lap_time;
+		has_replay = true;
+		SaveReplay();
+	}
 
 	name_submitted = true;
 	LOG("Record submitted: %s %.3f s (beaten: %d)", player_name.c_str(), lap_time, (int)record_beaten);
@@ -1636,7 +1881,7 @@ void ModuleGame::DrawHud()
 		DrawRectangle(0, y - 20, SCREEN_WIDTH, font_size + 40, Color{ 0, 0, 0, 150 });
 		DrawText(text, (SCREEN_WIDTH - MeasureText(text, font_size)) / 2, y, font_size, YELLOW);
 
-		const char* hint = "P: controls";
+		const char* hint = "P: controls     M: change mode";
 		DrawText(hint, (SCREEN_WIDTH - MeasureText(hint, 20)) / 2, y + font_size + 30, 20, RAYWHITE);
 	}
 	else if (race_state == RaceState::COUNTDOWN || go_timer > 0.0f)
@@ -1663,6 +1908,10 @@ void ModuleGame::DrawHud()
 	if (race_state == RaceState::FINISHED)
 		DrawResultsScreen();
 
+	// Menu to choose the mode
+	if (race_state == RaceState::MODE_SELECT)
+		DrawModeMenu();
+
 	// On top of everything
 	if (show_help && race_state != RaceState::FINISHED)
 		DrawHelp();
@@ -1676,6 +1925,7 @@ void ModuleGame::DrawHelp() const
 		{ "S  or  DOWN", "Brake" },
 		{ "SPACE", "Start the race / Drift" },
 		{ "R", "Restart" },
+		{ "M", "Change mode (before the start)" },
 		{ "P", "Show / hide this help" },
 		{ "F1", "Physics debug" },
 	};

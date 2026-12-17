@@ -37,7 +37,7 @@ public:
 private:
 	// Start positions from the "Inicio" layer, sorted from the closest to the finish line to the farthest
 	void FindStartPositions();
-	void ResetCar();
+	void ResetCar(bool show_menu = false);      // show_menu: go to the mode menu instead of the start
 
 	// Position of the car (center, world pixels)车辆位置
 	Vector2 CarPosition() const;
@@ -58,6 +58,16 @@ private:
 	void LoadBestRecord();
 	bool SaveBestRecord() const;
 	void SubmitRecord();
+	// Time trial. The ghost is the replay of the best lap of the leaderboard (saved in "ghost.dat")
+	void LoadReplay();
+	void SaveReplay() const;
+	void RecordReplay();
+	bool GetReplaySample(float t, CarSample& out) const;
+	void DrawReplayGhost() const;
+
+	// NOVA: menu to choose the mode before the start
+	void UpdateModeMenu();
+	void DrawModeMenu() const;
 	// 幽灵对手（影子计时赛）：生成成绩 / 实时名次 / 排行榜 / 右上角面板 / 结算页表格
 	// Ghost rivals (ghost time attack): times, live ranking, table, panel
 	void CreateGhosts();
@@ -133,6 +143,7 @@ public:
 	// RACING: from the GO
 	enum class RaceState
 	{
+		MODE_SELECT,	// menu to choose normal / time trial
 		WAITING,
 		COUNTDOWN,
 		RACING,
@@ -181,6 +192,12 @@ public:
 	std::string player_name;
 	bool name_submitted;   // ENTER pressed: the record is compared / saved 已按回车保存
 	bool record_beaten;    // this lap is faster than the saved one 是否超过上一位玩家
+
+	bool time_trial;                    // mode chosen in the menu: false = normal, true = time trial
+	std::vector<CarSample> run_replay;  // the lap that is being driven
+	std::vector<CarSample> best_replay; // the ghost: the lap of the best time
+	float replay_time;                  // lap time of the ghost
+	bool has_replay;                    // the ghost is ready to be used
 
 	// 排行榜：真实玩家的最好成绩（从快到慢，每个名字只保留最好的一次）
 	// Leaderboard: best time of every real player (fastest first, one entry per name)

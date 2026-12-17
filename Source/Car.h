@@ -19,6 +19,16 @@ struct CarSkin
 	void Unload();
 };
 
+// One moment of a lap, to draw the ghost of the time trial
+struct CarSample
+{
+	float time;     // seconds since the GO
+	float x, y;     // center of the chassis (pixels)
+	float angle;    // chassis angle (radians)
+	float steer;    // angle of the front wheels (degrees)
+};
+
+
 // Top view car: Y grows DOWNWARDS on screen, the car looks to its local -Y (up when angle = 0)
 // Positive angles turn clockwise on screen: steering right = positive angle
 
@@ -111,6 +121,10 @@ public:
 	// Adds a piece of skid mark under each rear wheel that slides
 	void UpdateSkidMarks();
 	void Draw() const;
+
+	// Transparent copy of the car in a recorded moment (the ghost): only draws, it has no physics body
+	static void DrawGhost(const CarSkin* skin, const CarSample& sample, float alpha);
+
 	void Destroy(ModulePhysics* physics);
 
 	void GetPosition(float& x, float& y) const; // pixels
