@@ -6,7 +6,7 @@
 
 ## Descripción del juego
 
-- **Objetivo:** completar una vuelta al circuito en el menor tiempo posible, superar a los tres rivales (PLAYER 1, PLAYER 2 y PLAYER 3) y batir tu propio récord personal.
+- **Objetivo:** completar una vuelta al circuito en el menor tiempo posible, superar a los 4 mejores jugadores del ranking y batir el récord.
 - **Controles:** el coche acelera solo. Usa `W` para activar el nitro, `S` para frenar, `A` y `D` para girar y `Espacio` para derrapar. Evita chocar con los muros de la pista, porque te hacen perder velocidad.
 
 ---
@@ -16,7 +16,7 @@
 | Zona | Contenido |
 |------|-----------|
 | Arriba, centro | Cronómetro de la vuelta (`TIME 0:00.000`) |
-| Arriba, derecha | Clasificación en directo: los 3 rivales y tú, con el tiempo de cada uno y la diferencia en segundos |
+| Arriba, derecha | Clasificación en directo: los 4 mejores del ranking y tú, con el tiempo de cada uno y la diferencia en segundos |
 | Abajo, izquierda | Barra de **NITRO**, velocidad en km/h, ángulo de giro (`Steer`) y avisos `BRAKE` / `DRIFT` |
 | Centro de la pantalla | `PRESS SPACE TO START`, cuenta atrás `3, 2, 1` y `GO!` |
 | Pantalla de resultados | Tiempo de la vuelta, clasificación final, récord personal y botones `RESTART` / `QUIT` |
@@ -59,8 +59,8 @@
 - **Derrape:** mantén `Espacio` en marcha. Las ruedas traseras pierden agarre y las delanteras giran más, pero pierdes algo de velocidad y dejas marcas de neumático en el asfalto.
 - **Muros:** las paredes del circuito tienen colisión; el coche rebota al chocar con ellas.
 - **Vuelta completada:** la vuelta termina al cruzar la línea de meta después de recorrer una distancia mínima, para que no valga ir y venir junto a la salida. Al terminar suena el efecto de meta y el coche se detiene.
-- **Rivales:** son tres rivales simulados con un tiempo de vuelta propio (aprox. 47.8 s, 50.6 s y 54.3 s, con una variación aleatoria de ±1 % en cada carrera). Su tiempo se compara con tu progreso en el circuito para mostrar la clasificación en directo.
-- **Récord personal:** al acabar escribes tu nombre y el tiempo se compara con el mejor guardado en `highscore.txt`. La pantalla indica si lo has batido y por cuántos segundos.
+- **Ranking y rivales:** compites contra los 4 mejores tiempos guardados en `highscore.txt`, con el nombre y el tiempo real de cada jugador. Mientras no haya 4 jugadores guardados, los huecos se rellenan con rivales por defecto (ACE 48 s, BLAZE 51 s, COMET 54 s y DASH 57 s). El tiempo de cada rival se compara con tu progreso en el circuito para mostrar la clasificación en directo (5 posiciones: tú y los otros 4).
+- **Guardar tu tiempo:** al acabar escribes tu nombre y pulsas `Enter`. Tu tiempo entra en el ranking (se guardan los 10 mejores; si repites nombre, solo cuenta tu mejor vuelta) y en la siguiente carrera ya aparece como rival si está entre los 4 mejores. La pantalla indica si has batido el récord y por cuántos segundos.
 
 ---
 ## Grupo Lumu
