@@ -67,6 +67,12 @@ private:
 	void DrawGhostPanel();
 	void DrawRankingTable(int center_x, int y);
 
+	// 道具：gas 图层上的加油点（读图层位置 / 触碰判定 / 绘制 / "+14" 飘字）
+	// Pickups: the gas cells of the "gas" layer (load / touch / draw / floating text)
+	void LoadGasPickups();
+	void UpdateGasPickups(float dt);
+	void DrawGas();
+	void DrawGasFloatingTexts();
 
 	// Floor with lines: helps to see that the car moves
 	void DrawGround() const;
@@ -100,6 +106,19 @@ public:
 
 	// P shows / hides the controls
 	bool show_help;
+	// 道具 gas：图层每个格子 = 一个加油点
+	// Gas pickups: one cell of the "gas" layer = one pickup
+	struct GasPopup
+	{
+		Vector2 position;   // 世界坐标（跟着车走的那一点）
+		float value;        // 显示的数字（km/h）
+		float timer;        // 还能显示多久
+	};
+
+	Texture2D gas_texture;
+	std::vector<Vector2> gas_positions;
+	std::vector<bool> gas_taken;
+	std::vector<GasPopup> gas_popups;
 
 	// Grid positions (pixels, center of the car), sorted: [0] is the closest to the finish line
 	// The player always starts in the last one. The others are for the bots (later)

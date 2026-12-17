@@ -47,14 +47,22 @@
 // File with the best record (line 1: name, line 2: time)
 #define BEST_RECORD_FILE "highscore.txt"
 
-// 幽灵玩家的名字和每局的基准成绩（你的正常单圈约 50 s）
-// Names and base lap times of the ghost rivals (a normal lap is about 50 s)
+// 幽灵玩家的名字
+// Names of the ghost rivals
 static const char* GHOST_NAMES[GHOST_COUNT] = { "PLAYER 1", "PLAYER 2", "PLAYER 3" };
-static const float GHOST_BASE_TIMES[GHOST_COUNT] = { 47.80f, 50.60f, 54.30f };
 
-// 每局成绩的随机波动：±1%
-// Random variation of every race: ±1%
-#define GHOST_TIME_JITTER 0.01f
+// 还没有历史最佳时用的基准（秒）：正常单圈约 50 s
+// Anchor used before the first record: a normal lap is about 50 s
+#define GHOST_DEFAULT_ANCHOR 50.0f
+
+// 三个对手的成绩 = 历史最佳 × 下面的比例（每局在这个范围内随机一次）
+// Each rival time = personal best x one of these ratios (randomised every race)
+#define GHOST_1_MIN 0.980f    // 比最佳快 0.5% ~ 2.0%
+#define GHOST_1_MAX 0.995f
+#define GHOST_2_MIN 1.100f    // 比最佳慢 10% ~ 30%
+#define GHOST_2_MAX 1.300f
+#define GHOST_3_MIN 1.350f    // 比最佳慢 35% ~ 50%
+#define GHOST_3_MAX 1.500f
 
 
 // Walls ----------------------------------------------------------------------
@@ -65,6 +73,14 @@ static const float GHOST_BASE_TIMES[GHOST_COUNT] = { 47.80f, 50.60f, 54.30f };
 // Collision lines of the walls (the real look will come from the map)
 #define WALL_LINE_THICKNESS 3.0f
 #define WALL_LINE_COLOR YELLOW
+
+// 道具 gas
+// Pickup "gas": the item of the "gas" layer of the map
+#define GAS_LAYER "gas"                          
+#define GAS_TEXTURE_FILE "Assets/Texture/gas.png"
+#define GAS_RADIUS 60.0f                         // 触碰半径（世界像素）
+#define GAS_SPEED_BOOST 12.0f                     // 碰到时立即增加的速度（m/s）→ 43 km/h
+#define GAS_POPUP_TIME 1.3f                      // "+43" 停留的时间（秒）
 
 ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start_enabled)
 {
@@ -125,6 +141,12 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	player_position = 0;
 	last_position = 0;
 	position_flash = 0.0f;
+
+	// 道具 gas
+	gas_texture = Texture2D{ 0 };
+	gas_positions.clear();
+	gas_taken.clear();
+	gas_popups.clear();
 }
 
 ModuleGame::~ModuleGame()
@@ -198,7 +220,9 @@ bool ModuleGame::Start()
 	{
 		LOG("No Meta or Inicio layer: a lap can not be detected");
 	}
-
+	// 把 gas 图层里的每个格子读成一个加速点，并加载 gas.png
+	//Treat each cell in the 'gas' layer as an acceleration point, and load 'gas.png'.
+	LoadGasPickups();
 	FindStartPositions();
 	ResetCar();
 
@@ -291,7 +315,11 @@ void ModuleGame::ResetCar()
 	// 每一局重新生成 3 个幽灵的成绩
 	// New ghost times for every race
 	CreateGhosts();
-
+	// 加油点全部放回去，飘字清掉
+	// All pickups come back, and the floating texts are cleared
+	gas_taken.assign(gas_positions.size(), false);
+	gas_popups.clear();
+ 
 	App->audio->StopFx(countdown_fx);
 	App->audio->StopFx(engine_fx);
 	App->audio->StopMusic();
@@ -365,6 +393,9 @@ update_status ModuleGame::Update()
 		UpdateSkidSound(dt);
 		if (go_timer > 0.0f)
 			go_timer -= dt;
+		// 道具：碰到加油点就加速
+		// Pickups: touching a gas cell adds speed
+		UpdateGasPickups(dt);
 		//是否完成了一圈
 		// 幽灵的实时时间与名次
 		// Live time and place of the ghosts
@@ -428,8 +459,9 @@ update_status ModuleGame::Update()
 	map.DrawImageLayer("Map", camera, true);
 	map.DrawLayer("Meta", camera);
 	DrawWalls();
+	DrawGas();
 	car->Draw();
-
+	DrawGasFloatingTexts();
 	return UPDATE_CONTINUE;
 }
 
@@ -898,10 +930,31 @@ void ModuleGame::SubmitRecord()
 // New ghost times every race: base time ±1%, sorted from the fastest to the slowest
 void ModuleGame::CreateGhosts()
 {
+	// 基准 = 历史最佳
+	// Anchor = personal best
+	float anchor = has_best ? best_time : GHOST_DEFAULT_ANCHOR;
+	if (anchor < 10.0f)
+		anchor = GHOST_DEFAULT_ANCHOR;
+
+	// 每个对手在各自的范围里随机一次（0..1）
+	// One random value per rival, inside its own range
+	const float r1 = (float)GetRandomValue(0, 1000) / 1000.0f;
+	const float r2 = (float)GetRandomValue(0, 1000) / 1000.0f;
+	const float r3 = (float)GetRandomValue(0, 1000) / 1000.0f;
+
+	ghost_time[0] = anchor * (GHOST_1_MIN + (GHOST_1_MAX - GHOST_1_MIN) * r1);
+	ghost_time[1] = anchor * (GHOST_2_MIN + (GHOST_2_MAX - GHOST_2_MIN) * r2);
+	ghost_time[2] = anchor * (GHOST_3_MIN + (GHOST_3_MAX - GHOST_3_MIN) * r3);
+
+	// 保底间隔：三个时间不能挤在一起
+	// Minimum gap, so the three times can not end up on top of each other
+	if (ghost_time[1] < ghost_time[0] + 0.6f)
+		ghost_time[1] = ghost_time[0] + 0.6f;
+	if (ghost_time[2] < ghost_time[1] + 1.0f)
+		ghost_time[2] = ghost_time[1] + 1.0f;
+
 	for (int i = 0; i < GHOST_COUNT; ++i)
 	{
-		float jitter = (float)GetRandomValue(-100, 100) / 100.0f * GHOST_TIME_JITTER;
-		ghost_time[i] = GHOST_BASE_TIMES[i] * (1.0f + jitter);
 		ghost_live[i] = 0.0f;
 		ghost_gap[i] = 0.0f;
 	}
@@ -1013,16 +1066,9 @@ void ModuleGame::DrawGhostPanel()
 	std::vector<RankingRow> rows;
 	BuildRanking(rows);
 
-	float my_time = 0.0f;
-	for (int i = 0; i < (int)rows.size(); ++i)
-	{
-		if (rows[i].ghost < 0)
-			my_time = rows[i].time;
-	}
-
-	const int panel_x = SCREEN_WIDTH - 372;
+	const int panel_x = SCREEN_WIDTH - 440;
 	const int panel_y = 18;
-	const int panel_width = 352;
+	const int panel_width = 420;
 	const int row_height = 30;
 	const int panel_height = 16 + row_height * (GHOST_COUNT + 1);
 
@@ -1031,6 +1077,19 @@ void ModuleGame::DrawGhostPanel()
 		2.0f, YELLOW);
 
 	bool flash = (position_flash > 0.0f) && (((int)(position_flash * 10.0f)) % 2 == 0);
+	// 已经跑完单圈的幽灵：它的整圈时间已经过去了，时间冻结在它的最终成绩
+	// Ghosts that already finished their lap: the time is frozen at their final result
+	const float elapsed = (float)GetTime() - start_time;
+
+	std::vector<bool> finished(rows.size(), false);
+	std::vector<float> shown(rows.size(), 0.0f);
+
+	for (int i = 0; i < (int)rows.size(); ++i)
+	{
+		bool is_p = (rows[i].ghost < 0);
+		finished[i] = !is_p && (elapsed >= ghost_time[rows[i].ghost]);
+		shown[i] = finished[i] ? ghost_time[rows[i].ghost] : rows[i].time;
+	}
 
 	for (int i = 0; i < (int)rows.size(); ++i)
 	{
@@ -1040,34 +1099,42 @@ void ModuleGame::DrawGhostPanel()
 
 		if (is_player)
 			DrawRectangle(panel_x + 3, row_y - 2, panel_width - 6, row_height - 2, Color{ 80, 70, 0, 160 });
+		else if (finished[i])
+			DrawRectangle(panel_x + 3, row_y - 2, panel_width - 6, row_height - 2, Color{ 60, 140, 85, 160 });
 
 		Color color = is_player ? YELLOW : LIGHTGRAY;
 		if (is_player && flash)
 			color = RAYWHITE;
+		if (finished[i])
+			color = Color{ 200, 255, 210, 255 };
 
 		DrawText(TextFormat("%d", i + 1), panel_x + 12, row_y, 22, color);
 
-		const char* name = is_player
-			? (name_submitted ? player_name.c_str() : "YOU")
-			: GHOST_NAMES[row.ghost];
-		DrawText(name, panel_x + 44, row_y, 22, color);
+		std::string name = is_player
+			? (name_submitted ? player_name : std::string("YOU"))
+			: std::string(GHOST_NAMES[row.ghost]);
 
-		DrawText(FormatLapTime(row.time), panel_x + 168, row_y, 22, color);
+		// 名字太长就截断：名字列的右边界是时间列的 x - 10
+		// Cut the name if it is too long: the column ends 10 px before the time column
+		const int name_max_w = (185 - 40) - 10;
+		while (name.size() > 1 && MeasureText(name.c_str(), 22) > name_max_w)
+			name.pop_back();
 
-		if (is_player)
-		{
-			if (i == 0)
-				DrawText("LEADER", panel_x + 272, row_y, 22, color);
-			else
-				DrawText(FormatGap(row.time - rows[i - 1].time), panel_x + 272, row_y, 22, color);
-		}
-		else
-		{
-			// 你落后它（正）还是领先它（负）
-			DrawText(FormatGap(my_time - row.time), panel_x + 272, row_y, 22, color);
-		}
+		DrawText(name.c_str(), panel_x + 40, row_y, 22, color);
+
+		DrawText(FormatLapTime(shown[i]), panel_x + 185, row_y, 22, color);
+
+		// 第 4 列：与前一名的间隔（F1 计时塔口径），第一名显示 LEADER
+		// 4th column: interval to the car ahead (like the F1 timing tower)
+		// 右对齐：文字的右边缘固定在面板内边距处，长一点的数字也不会出框
+		// Right aligned: the right edge is fixed inside the panel, so nothing overflows
+		const int gap_font = 22;
+		const int gap_right = panel_x + panel_width - 16;
+		const char* gap_text = (i == 0) ? "LEADER" : FormatGap(shown[i] - shown[i - 1]);
+		DrawText(gap_text, gap_right - MeasureText(gap_text, gap_font), row_y, gap_font, color);
 	}
 }
+
 
 // 结算页：4 行完整排名（名次 / 名字 / 时间 / 与你的差）
 // Results screen: the 4 rows of the final ranking
@@ -1110,6 +1177,139 @@ void ModuleGame::DrawRankingTable(int center_x, int y)
 	}
 }
 
+// 道具 gas：先从 Tiled 的 "gas" 图层读出每个格子的中心，再加载 gas.png
+// Gas pickups: read the center of every cell of the "gas" layer and load gas.png
+void ModuleGame::LoadGasPickups()
+{
+	gas_positions = map.GetLayerTileCenters(GAS_LAYER);
+	gas_taken.assign(gas_positions.size(), false);
+	gas_popups.clear();
+
+	gas_texture = LoadTexture(GAS_TEXTURE_FILE);
+	if (gas_texture.width <= 0)
+		LOG("Could not load %s: the gas is drawn as a green square", GAS_TEXTURE_FILE);
+
+	LOG("Gas pickups on the map: %d", (int)gas_positions.size());
+}
+
+// 碰到加油点：立刻加速 + 在车旁边冒出一个 "+14"
+// Touching a pickup: instant speed and a "+14" popping next to the car
+void ModuleGame::UpdateGasPickups(float dt)
+{
+	// 飘字：往上飘，时间到了就删掉
+	// Floating texts: they go up and disappear
+	for (int i = (int)gas_popups.size() - 1; i >= 0; --i)
+	{
+		gas_popups[i].timer -= dt;
+		gas_popups[i].position.y -= 55.0f * dt;
+
+		if (gas_popups[i].timer <= 0.0f)
+			gas_popups.erase(gas_popups.begin() + i);
+	}
+
+	Vector2 car_pos = CarPosition();
+
+	for (int i = 0; i < (int)gas_positions.size(); ++i)
+	{
+		if (gas_taken[i])
+			continue;
+
+		float dx = gas_positions[i].x - car_pos.x;
+		float dy = gas_positions[i].y - car_pos.y;
+		if (dx * dx + dy * dy > GAS_RADIUS * GAS_RADIUS)
+			continue;
+
+		gas_taken[i] = true;
+
+		// 加速前先量一次车速，加速后再量一次：两个数的差就是"真的加了多少"
+		// Read the speed before and after the boost: the difference is the real gain
+		float kmh_before = car->GetSpeed() * 3.6f;
+
+		// 车身 + 4 个轮子一起沿车头方向提速。只推车身的话，轮子的抓地力（lateral grip）
+		// 和关节会把一部分速度吃掉，所以感觉不到；一起提速就没有这个损耗。
+		// Chassis + the 4 wheels move faster together along the front of the car.
+		// Pushing only the chassis loses part of the boost to the grip and the joints.
+		if (car != NULL && car->chassis != NULL && car->chassis->body != NULL)
+		{
+			b2Body* body = car->chassis->body;
+			// 车头 = 本地 -Y（和 Car.cpp 里 GetForwardNormal 的算法一样）
+			// Front of the car = local -Y (same as GetForwardNormal in Car.cpp)
+			b2Vec2 forward = body->GetWorldVector(b2Vec2(0.0f, -1.0f));
+			b2Vec2 bump = GAS_SPEED_BOOST * forward;
+
+			body->SetLinearVelocity(body->GetLinearVelocity() + bump);
+
+			for (int t = 0; t < Car::TIRE_COUNT; ++t)
+			{
+				if (car->tires[t].body == NULL || car->tires[t].body->body == NULL)
+					continue;
+
+				b2Body* tire = car->tires[t].body->body;
+				tire->SetLinearVelocity(tire->GetLinearVelocity() + bump);
+			}
+		}
+
+		float kmh_after = car->GetSpeed() * 3.6f;
+
+		GasPopup popup;
+		popup.position = Vector2{ car_pos.x, car_pos.y - 70.0f };
+		popup.value = kmh_after - kmh_before;
+		popup.timer = GAS_POPUP_TIME;
+		gas_popups.push_back(popup);
+
+		LOG("Gas pickup: %.0f -> %.0f km/h (+%.0f)", kmh_before, kmh_after, popup.value);
+	}
+}
+
+// 画地图上还没被吃掉的加油点
+// Draw the pickups that are still on the map
+void ModuleGame::DrawGas()
+{
+	const float time = (float)GetTime();
+
+	for (int i = 0; i < (int)gas_positions.size(); ++i)
+	{
+		if (gas_taken[i])
+			continue;
+
+		const float bob = sinf(time * 3.0f + (float)i) * 3.0f;
+		Vector2 p = { gas_positions[i].x, gas_positions[i].y + bob };
+
+		if (gas_texture.width > 0)
+		{
+			// 图片按 88 px 高缩放，画在格子中心
+			// Scaled to 88px of height, centered on the cell
+			const float scale = 88.0f / (float)gas_texture.height;
+			DrawTextureEx(gas_texture,
+				Vector2{ p.x - gas_texture.width * scale * 0.5f, p.y - gas_texture.height * scale * 0.5f },
+				0.0f, scale, WHITE);
+		}
+		else
+		{
+			DrawRectangle((int)p.x - 15, (int)p.y - 15, 30, 30, Color{ 40, 255, 210, 255 });
+		}
+	}
+}
+
+// 车旁边的 "+14 km/h"，往上飘并淡出
+// The "+14 km/h" next to the car: it goes up and fades out
+void ModuleGame::DrawGasFloatingTexts()
+{
+	for (int i = 0; i < (int)gas_popups.size(); ++i)
+	{
+		const GasPopup& popup = gas_popups[i];
+		const float alpha = popup.timer / GAS_POPUP_TIME;
+
+		const char* text = TextFormat("+%.0f", popup.value);
+		const int font = 34;
+		const int w = MeasureText(text, font);
+
+		DrawText(text, (int)(popup.position.x - w / 2), (int)popup.position.y, font,
+			Fade(Color{ 60, 255, 215, 255 }, alpha));
+		DrawText("km/h", (int)(popup.position.x - MeasureText("km/h", 18) / 2), (int)popup.position.y + 36, 18,
+			Fade(Color{ 200, 255, 240, 255 }, alpha * 0.8f));
+	}
+}
 
 void ModuleGame::DrawGround() const
 {
