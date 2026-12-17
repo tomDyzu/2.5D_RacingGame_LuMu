@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <string>
 #include <fstream>
+#include <stdlib.h>
 
 // Space between the finish line and the front of the car (pixels)
 #define START_GAP 20
@@ -43,26 +44,19 @@
 // Maximum number of letters of the name
 #define MAX_NAME_LENGTH 12
 
-// 最佳成绩存档（第 1 行名字，第 2 行时间）
-// File with the best record (line 1: name, line 2: time)
+// 排行榜存档：每个玩家两行（第 1 行名字，第 2 行时间），从快到慢
+// Leaderboard file: two lines per player (name, then time), fastest first
+// (an old file with only one record still works: it is a list of one)
 #define BEST_RECORD_FILE "highscore.txt"
 
-// 幽灵玩家的名字
-// Names of the ghost rivals
-static const char* GHOST_NAMES[GHOST_COUNT] = { "PLAYER 1", "PLAYER 2", "PLAYER 3" };
+// 文件里最多保存多少个玩家
+// Maximum number of players kept in the file
+#define MAX_SAVED_SCORES 10
 
-// 还没有历史最佳时用的基准（秒）：正常单圈约 50 s
-// Anchor used before the first record: a normal lap is about 50 s
-#define GHOST_DEFAULT_ANCHOR 50.0f
-
-// 三个对手的成绩 = 历史最佳 × 下面的比例（每局在这个范围内随机一次）
-// Each rival time = personal best x one of these ratios (randomised every race)
-#define GHOST_1_MIN 0.980f    // 比最佳快 0.5% ~ 2.0%
-#define GHOST_1_MAX 0.995f
-#define GHOST_2_MIN 1.100f    // 比最佳慢 10% ~ 30%
-#define GHOST_2_MAX 1.300f
-#define GHOST_3_MIN 1.350f    // 比最佳慢 35% ~ 50%
-#define GHOST_3_MAX 1.500f
+// 排行榜还不够 4 个真实玩家时，空位用这些默认名字和时间（秒）
+// Default names and times (seconds) for the empty places while there are less than 4 real players
+static const char* DEFAULT_NAMES[GHOST_COUNT] = { "ACE", "BLAZE", "COMET", "DASH" };
+static const float DEFAULT_TIMES[GHOST_COUNT] = { 48.0f, 51.0f, 54.0f, 57.0f };
 
 
 // Walls ----------------------------------------------------------------------
@@ -132,6 +126,7 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 		// Ghost rivals
 	for (int i = 0; i < GHOST_COUNT; ++i)
 	{
+		ghost_name[i] = "";
 		ghost_time[i] = 0.0f;
 		ghost_live[i] = 0.0f;
 		ghost_gap[i] = 0.0f;
@@ -755,7 +750,7 @@ void ModuleGame::DrawResultsScreen()
 	{
 		// 名次的大字
 		// Big place of the player
-		const char* place = "4TH PLACE";
+		const char* place = "5TH PLACE";
 		Color place_color = LIGHTGRAY;
 		if (player_position == 1)
 		{
@@ -772,11 +767,16 @@ void ModuleGame::DrawResultsScreen()
 			place = "3RD PLACE";
 			place_color = ORANGE;
 		}
+		else if (player_position == 4)
+		{
+			place = "4TH PLACE";
+			place_color = LIGHTGRAY;
+		}
 
 		DrawText(place, center_x - MeasureText(place, 56) / 2, 270, 56, place_color);
 
-		// 4 行完整排名
-		// The 4 rows of the final ranking
+		// 5 行完整排名（你 + 排行榜前 4 名）
+		// The 5 rows of the final ranking (you + the top 4 of the leaderboard)
 		DrawRankingTable(center_x, 332);
 
 		// 个人纪录：单独一个金色边框的面板，和名次表明显区分
@@ -784,7 +784,7 @@ void ModuleGame::DrawResultsScreen()
 		const int panel_width = 620;
 		const int panel_height = 68;
 		const int panel_x = center_x - panel_width / 2;
-		const int panel_y = 484;
+		const int panel_y = 490;
 		const int panel_right = panel_x + panel_width - 22;
 
 		const bool beaten = record_beaten;
@@ -857,21 +857,39 @@ void ModuleGame::LoadBestRecord()
 		return;
 	}
 
+	// 每两行一个玩家：名字 + 时间
+	// Two lines per player: name + time
+	leaderboard.clear();
 	std::string name;
-	float time = 0.0f;
-	if (std::getline(file, name) && (file >> time))
+	std::string time_line;
+	while (std::getline(file, name) && std::getline(file, time_line))
 	{
-		best_name = name;
-		best_time = time;
-		has_best = true;
-		LOG("Best record loaded: %s %.3f s", best_name.c_str(), best_time);
+		if (!name.empty() && name.back() == '\r')
+			name.pop_back();
+
+		float time = (float)atof(time_line.c_str());
+		if (name.empty() || time <= 0.0f)
+			continue;
+
+		leaderboard.push_back(ScoreEntry{ name, time });
 	}
-	else
+	file.close();
+
+	std::sort(leaderboard.begin(), leaderboard.end(),
+		[](const ScoreEntry& a, const ScoreEntry& b) { return a.time < b.time; });
+	if ((int)leaderboard.size() > MAX_SAVED_SCORES)
+		leaderboard.resize(MAX_SAVED_SCORES);
+
+	// 最佳成绩 = 排行榜第 1 名
+	// Best record = first of the leaderboard
+	has_best = !leaderboard.empty();
+	if (has_best)
 	{
-		has_best = false;
+		best_name = leaderboard[0].name;
+		best_time = leaderboard[0].time;
 	}
 
-	file.close();
+	LOG("Leaderboard loaded: %d players", (int)leaderboard.size());
 }
 
 // 把最佳成绩写进文件
@@ -885,10 +903,11 @@ bool ModuleGame::SaveBestRecord() const
 		return false;
 	}
 
-	file << best_name << "\n" << best_time << "\n";
+	for (const ScoreEntry& entry : leaderboard)
+		file << entry.name << "\n" << entry.time << "\n";
 	file.close();
 
-	LOG("Best record saved: %s %.3f s", best_name.c_str(), best_time);
+	LOG("Leaderboard saved: %d players", (int)leaderboard.size());
 	return true;
 }
 
@@ -899,85 +918,87 @@ void ModuleGame::SubmitRecord()
 	if (player_name.empty())
 		player_name = "PLAYER";
 
-	if (!has_best || lap_time < best_time)
-	{
-		// 先把上一位玩家的成绩留下来，结算页要显示"比它快多少"
-		// Keep the previous record first: the results screen shows the difference
-		prev_best_name = best_name;
-		prev_best_time = best_time;
-		has_prev_best = has_best;
+	// 先把之前的第 1 名留下来，结算页要显示"比它快多少"
+	// Keep the previous record first: the results screen shows the difference
+	prev_best_name = best_name;
+	prev_best_time = best_time;
+	has_prev_best = has_best;
+	record_beaten = (!has_best || lap_time < best_time);
 
-		// 超过上一位玩家（或者还没有记录）
-		// Better than the previous player (or there is no record yet)
-		best_name = player_name;
-		best_time = lap_time;
-		has_best = true;
-		record_beaten = true;
-		SaveBestRecord();
-	}
-	else
+	// 排行榜：同一个名字只保留最好的一次
+	// Leaderboard: one entry per name, only its best time
+	bool changed = false;
+	bool found = false;
+	for (ScoreEntry& entry : leaderboard)
 	{
-		// 没有超过：文件保持原样
-		// Not better: the file is not touched
-		record_beaten = false;
+		if (entry.name == player_name)
+		{
+			found = true;
+			if (lap_time < entry.time)
+			{
+				entry.time = lap_time;
+				changed = true;
+			}
+		}
 	}
+	if (!found)
+	{
+		leaderboard.push_back(ScoreEntry{ player_name, lap_time });
+		changed = true;
+	}
+
+	std::sort(leaderboard.begin(), leaderboard.end(),
+		[](const ScoreEntry& a, const ScoreEntry& b) { return a.time < b.time; });
+	if ((int)leaderboard.size() > MAX_SAVED_SCORES)
+		leaderboard.resize(MAX_SAVED_SCORES);
+
+	has_best = !leaderboard.empty();
+	if (has_best)
+	{
+		best_name = leaderboard[0].name;
+		best_time = leaderboard[0].time;
+	}
+
+	// 只有排行榜变了才写文件
+	// The file is only written when the leaderboard changed
+	if (changed)
+		SaveBestRecord();
 
 	name_submitted = true;
 	LOG("Record submitted: %s %.3f s (beaten: %d)", player_name.c_str(), lap_time, (int)record_beaten);
 }
 
-// 每局生成 3 个幽灵的成绩：基准时间 ±1%，然后从快到慢排序
-// New ghost times every race: base time ±1%, sorted from the fastest to the slowest
+// 每局的 4 个对手 = 排行榜前 4 名（真实玩家的名字和成绩），不够时用默认的名字和时间补上
+// The 4 rivals of every race = the top 4 of the leaderboard (real names and times),
+// with the default names and times for the empty places. Sorted from the fastest to the slowest
 void ModuleGame::CreateGhosts()
 {
-	// 基准 = 历史最佳
-	// Anchor = personal best
-	float anchor = has_best ? best_time : GHOST_DEFAULT_ANCHOR;
-	if (anchor < 10.0f)
-		anchor = GHOST_DEFAULT_ANCHOR;
+	std::vector<ScoreEntry> rivals;
 
-	// 每个对手在各自的范围里随机一次（0..1）
-	// One random value per rival, inside its own range
-	const float r1 = (float)GetRandomValue(0, 1000) / 1000.0f;
-	const float r2 = (float)GetRandomValue(0, 1000) / 1000.0f;
-	const float r3 = (float)GetRandomValue(0, 1000) / 1000.0f;
+	for (int i = 0; i < (int)leaderboard.size() && (int)rivals.size() < GHOST_COUNT; ++i)
+		rivals.push_back(leaderboard[i]);
 
-	ghost_time[0] = anchor * (GHOST_1_MIN + (GHOST_1_MAX - GHOST_1_MIN) * r1);
-	ghost_time[1] = anchor * (GHOST_2_MIN + (GHOST_2_MAX - GHOST_2_MIN) * r2);
-	ghost_time[2] = anchor * (GHOST_3_MIN + (GHOST_3_MAX - GHOST_3_MIN) * r3);
+	for (int i = 0; (int)rivals.size() < GHOST_COUNT; ++i)
+		rivals.push_back(ScoreEntry{ DEFAULT_NAMES[i], DEFAULT_TIMES[i] });
 
-	// 保底间隔：三个时间不能挤在一起
-	// Minimum gap, so the three times can not end up on top of each other
-	if (ghost_time[1] < ghost_time[0] + 0.6f)
-		ghost_time[1] = ghost_time[0] + 0.6f;
-	if (ghost_time[2] < ghost_time[1] + 1.0f)
-		ghost_time[2] = ghost_time[1] + 1.0f;
+	std::sort(rivals.begin(), rivals.end(),
+		[](const ScoreEntry& a, const ScoreEntry& b) { return a.time < b.time; });
 
 	for (int i = 0; i < GHOST_COUNT; ++i)
 	{
+		ghost_name[i] = rivals[i].name;
+		ghost_time[i] = rivals[i].time;
 		ghost_live[i] = 0.0f;
 		ghost_gap[i] = 0.0f;
-	}
-
-	// 排序：最快的永远是 PLAYER 1
-	for (int i = 0; i < GHOST_COUNT; ++i)
-	{
-		for (int j = i + 1; j < GHOST_COUNT; ++j)
-		{
-			if (ghost_time[j] < ghost_time[i])
-			{
-				float tmp = ghost_time[i];
-				ghost_time[i] = ghost_time[j];
-				ghost_time[j] = tmp;
-			}
-		}
 	}
 
 	player_position = 0;
 	last_position = 0;
 	position_flash = 0.0f;
 
-	LOG("Ghosts this race: %.3f / %.3f / %.3f s", ghost_time[0], ghost_time[1], ghost_time[2]);
+	LOG("Rivals this race: %s %.3f / %s %.3f / %s %.3f / %s %.3f",
+		ghost_name[0].c_str(), ghost_time[0], ghost_name[1].c_str(), ghost_time[1],
+		ghost_name[2].c_str(), ghost_time[2], ghost_name[3].c_str(), ghost_time[3]);
 }
 
 // 幽灵的"实时时间" = 它的整圈时间 × 你现在的进度（同一位置的时间对比）
@@ -1022,8 +1043,8 @@ void ModuleGame::UpdateGhostRanking()
 		position_flash -= GetFrameTime();
 }
 
-// 把 3 个幽灵和你排成 4 行（时间小的在前；时间一样时你在前面）
-// The 4 rows of the ranking: 3 ghosts + you, small time first, you win the ties
+// 把 4 个对手和你排成 5 行（时间小的在前；时间一样时你在前面）
+// The 5 rows of the ranking: 4 rivals + you, small time first, you win the ties
 void ModuleGame::BuildRanking(std::vector<RankingRow>& rows) const
 {
 	rows.clear();
@@ -1059,8 +1080,8 @@ const char* ModuleGame::FormatGap(float seconds)
 	return TextFormat("%+.2f", seconds);
 }
 
-// 右上角：3 个幽灵 + 你的实时排名
-// Top right corner: the live ranking of the 3 ghosts and you
+// 右上角：4 个对手 + 你的实时排名
+// Top right corner: the live ranking of the 4 rivals and you
 void ModuleGame::DrawGhostPanel()
 {
 	std::vector<RankingRow> rows;
@@ -1112,7 +1133,7 @@ void ModuleGame::DrawGhostPanel()
 
 		std::string name = is_player
 			? (name_submitted ? player_name : std::string("YOU"))
-			: std::string(GHOST_NAMES[row.ghost]);
+			: ghost_name[row.ghost];
 
 		// 名字太长就截断：名字列的右边界是时间列的 x - 10
 		// Cut the name if it is too long: the column ends 10 px before the time column
@@ -1136,8 +1157,8 @@ void ModuleGame::DrawGhostPanel()
 }
 
 
-// 结算页：4 行完整排名（名次 / 名字 / 时间 / 与你的差）
-// Results screen: the 4 rows of the final ranking
+// 结算页：5 行完整排名（名次 / 名字 / 时间 / 与你的差）
+// Results screen: the 5 rows of the final ranking
 void ModuleGame::DrawRankingTable(int center_x, int y)
 {
 	std::vector<RankingRow> rows;
@@ -1151,7 +1172,7 @@ void ModuleGame::DrawRankingTable(int center_x, int y)
 	}
 
 	const int width = 560;
-	const int row_height = 34;
+	const int row_height = 30;
 	const int x = center_x - width / 2;
 
 	for (int i = 0; i < (int)rows.size(); ++i)
@@ -1167,7 +1188,7 @@ void ModuleGame::DrawRankingTable(int center_x, int y)
 
 		DrawText(TextFormat("%d", i + 1), x + 16, row_y, 24, color);
 
-		const char* name = is_player ? player_name.c_str() : GHOST_NAMES[row.ghost];
+		const char* name = is_player ? player_name.c_str() : ghost_name[row.ghost].c_str();
 		DrawText(name, x + 64, row_y, 24, color);
 
 		DrawText(FormatLapTime(row.time), x + 250, row_y, 24, color);
