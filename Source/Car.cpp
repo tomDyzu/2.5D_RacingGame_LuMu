@@ -411,6 +411,67 @@ void Car::Draw() const
 		DrawBodyRectangle(chassis->body, 0.0f, 0.0f, chassis_half_width * 2.0f, chassis_half_height * 2.0f, Color{ 200, 30, 30, 255 });
 }
 
+// Image centered at a point, rotated (radians). Height in pixels, width keeps the proportions of the image
+static void DrawTextureAt(const Texture2D& texture, float x, float y, float height, float angle, Color tint)
+{
+	float width = height * (float)texture.width / (float)texture.height;
+	Rectangle source = { 0.0f, 0.0f, (float)texture.width, (float)texture.height };
+	Rectangle dest = { x, y, width, height };
+	Vector2 origin = { width / 2.0f, height / 2.0f };
+	DrawTexturePro(texture, source, dest, origin, angle * RAD2DEG, tint);
+}
+
+void Car::DrawGhost(const CarSkin* skin, const CarSample& sample, float alpha)
+{
+	bool has_skin = skin != NULL && skin->body.id != 0;
+	float body_length = has_skin ? (tire_offset_y * 2.0f) / body_sprite_wheelbase : chassis_half_height * 2.0f;
+	Color tint = Fade(WHITE, alpha);
+
+	float cos_a = cosf(sample.angle);
+	float sin_a = sinf(sample.angle);
+
+	// Same positions as the wheels of the real car
+	const float offsets[TIRE_COUNT][2] = {
+		{ -(float)tire_offset_x, -(float)tire_offset_y }, // FRONT_LEFT
+		{ (float)tire_offset_x, -(float)tire_offset_y },  // FRONT_RIGHT
+		{ -(float)tire_offset_x, (float)tire_offset_y },  // REAR_LEFT
+		{ (float)tire_offset_x, (float)tire_offset_y }    // REAR_RIGHT
+	};
+
+	// Wheels under the body
+	for (int i = 0; i < TIRE_COUNT; ++i)
+	{
+		float x = sample.x + offsets[i][0] * cos_a - offsets[i][1] * sin_a;
+		float y = sample.y + offsets[i][0] * sin_a + offsets[i][1] * cos_a;
+
+		// Only the front wheels turn
+		bool front = (i == FRONT_LEFT || i == FRONT_RIGHT);
+		float angle = sample.angle + (front ? sample.steer * DEG2RAD : 0.0f);
+
+		if (has_skin && skin->tires[i].id != 0)
+		{
+			DrawTextureAt(skin->tires[i], x, y, tire_half_height * 2.0f, angle, tint);
+		}
+		else
+		{
+			Rectangle rec = { x, y, tire_half_width * 2.0f, tire_half_height * 2.0f };
+			Vector2 origin = { (float)tire_half_width, (float)tire_half_height };
+			DrawRectanglePro(rec, origin, angle * RAD2DEG, Fade(Color{ 25, 25, 25, 255 }, alpha));
+		}
+	}
+
+	if (has_skin)
+	{
+		DrawTextureAt(skin->body, sample.x, sample.y, body_length, sample.angle, tint);
+	}
+	else
+	{
+		Rectangle rec = { sample.x, sample.y, chassis_half_width * 2.0f, chassis_half_height * 2.0f };
+		Vector2 origin = { (float)chassis_half_width, (float)chassis_half_height };
+		DrawRectanglePro(rec, origin, sample.angle * RAD2DEG, Fade(Color{ 200, 30, 30, 255 }, alpha));
+	}
+}
+
 void Car::Destroy(ModulePhysics* physics)
 {
 	// Destroying a body also destroys its joints
