@@ -77,10 +77,12 @@ static const char* GHOST_NAMES[GHOST_COUNT] = { "PLAYER 1", "PLAYER 2", "PLAYER 
 // 道具 gas
 // Pickup "gas": the item of the "gas" layer of the map
 #define GAS_LAYER "gas"                          
-#define GAS_TEXTURE_FILE "Assets/Texture/gas.png"
-#define GAS_RADIUS 60.0f                         // 触碰半径（世界像素）
-#define GAS_SPEED_BOOST 12.0f                     // 碰到时立即增加的速度（m/s）→ 43 km/h
+#define GAS_TEXTURE_FILE "Assets/Mapa_Tiled/gas.png"
+#define GAS_SPRITE_HEIGHT 88.0f
+#define GAS_TOUCH_PADDING 16.0f                     // 碰到时立即增加的速度（m/s）→ 43 km/h
+#define GAS_NITRO_AMOUNT 20.0f						// 每个 gas 加多少氮气（Car::nitro_capacity = 100）
 #define GAS_POPUP_TIME 1.3f                      // "+43" 停留的时间（秒）
+#define GAS_SPEED_BOOST 8.0f
 
 ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start_enabled)
 {
@@ -143,6 +145,7 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	position_flash = 0.0f;
 
 	// 道具 gas
+	gas_flash = 0.0f;
 	gas_texture = Texture2D{ 0 };
 	gas_positions.clear();
 	gas_taken.clear();
@@ -319,7 +322,7 @@ void ModuleGame::ResetCar()
 	// All pickups come back, and the floating texts are cleared
 	gas_taken.assign(gas_positions.size(), false);
 	gas_popups.clear();
- 
+
 	App->audio->StopFx(countdown_fx);
 	App->audio->StopFx(engine_fx);
 	App->audio->StopMusic();
@@ -461,7 +464,9 @@ update_status ModuleGame::Update()
 	DrawWalls();
 	DrawGas();
 	car->Draw();
-	DrawGasFloatingTexts();
+	// 注意：DrawGasFloatingTexts() 必须在 DrawHud() 里画（屏幕坐标），
+	// 放在这里会用世界坐标，右下角的框会被镜头放大/跑偏
+	// NOTE: DrawGasFloatingTexts() is called from DrawHud() (screen pixels)
 	return UPDATE_CONTINUE;
 }
 
@@ -1177,6 +1182,17 @@ void ModuleGame::DrawRankingTable(int center_x, int y)
 	}
 }
 
+// gas.png 在屏幕上占的宽高（像素）：绘制和触碰判定共用，保证"看到多大就能碰多大"
+// Size of gas.png on screen (pixels): drawing and the touch test share it
+static Vector2 GasSpriteSize(const Texture2D& texture, float target_height)
+{
+	if (texture.width <= 0 || texture.height <= 0)
+		return Vector2{ 60.0f, 60.0f };   // 没加载到图时画的那个方块
+
+	const float scale = target_height / (float)texture.height;
+	return Vector2{ (float)texture.width * scale, target_height };
+}
+
 // 道具 gas：先从 Tiled 的 "gas" 图层读出每个格子的中心，再加载 gas.png
 // Gas pickups: read the center of every cell of the "gas" layer and load gas.png
 void ModuleGame::LoadGasPickups()
@@ -1196,6 +1212,15 @@ void ModuleGame::LoadGasPickups()
 // Touching a pickup: instant speed and a "+14" popping next to the car
 void ModuleGame::UpdateGasPickups(float dt)
 {
+	// 高亮计时：吃到 gas 之后 0.8 秒，氮气条和速度数字亮一下，然后恢复
+	// Highlight timer: 0.8 s after a pickup the nitro bar and the speed readout flash
+	if (gas_flash > 0.0f)
+	{
+		gas_flash -= dt;
+		if (gas_flash < 0.0f)
+			gas_flash = 0.0f;
+	}
+
 	// 飘字：往上飘，时间到了就删掉
 	// Floating texts: they go up and disappear
 	for (int i = (int)gas_popups.size() - 1; i >= 0; --i)
@@ -1208,28 +1233,48 @@ void ModuleGame::UpdateGasPickups(float dt)
 	}
 
 	Vector2 car_pos = CarPosition();
+	const Vector2 sprite = GasSpriteSize(gas_texture, GAS_SPRITE_HEIGHT);
 
 	for (int i = 0; i < (int)gas_positions.size(); ++i)
 	{
 		if (gas_taken[i])
 			continue;
 
-		float dx = gas_positions[i].x - car_pos.x;
-		float dy = gas_positions[i].y - car_pos.y;
-		if (dx * dx + dy * dy > GAS_RADIUS * GAS_RADIUS)
+		const Rectangle area = {
+			gas_positions[i].x - sprite.x * 0.5f - GAS_TOUCH_PADDING,
+			gas_positions[i].y - sprite.y * 0.5f - GAS_TOUCH_PADDING,
+			sprite.x + GAS_TOUCH_PADDING * 2.0f,
+			sprite.y + GAS_TOUCH_PADDING * 2.0f
+		};
+
+		// 车心落在这块矩形里就算吃到
+		// The center of the car inside that rectangle = picked up
+		if (!CheckCollisionPointRec(car_pos, area))
+			continue;
+
+		// 氮气满了就先别吃，这一格留着（不然加 0 很浪费）
+		// If the tank is full, the pickup stays on the map instead of being wasted
+		if (car->GetNitro() >= Car::nitro_capacity - 0.5f)
 			continue;
 
 		gas_taken[i] = true;
 
-		// 加速前先量一次车速，加速后再量一次：两个数的差就是"真的加了多少"
-		// Read the speed before and after the boost: the difference is the real gain
-		float kmh_before = car->GetSpeed() * 3.6f;
+		// 主效果：加氮气，左下角的 NITRO 条就是读 car->GetNitro()，会立刻变长
+		// Main effect: the nitro tank. The NITRO bar reads car->GetNitro(), so it grows at once
+		float nitro_before = car->GetNitro();
+		car->AddNitro(GAS_NITRO_AMOUNT);
+		float nitro_after = car->GetNitro();
+		float nitro_gained = nitro_after - nitro_before;
+
+		// 用 HUD 上显示的那个整数来量：这样 "+N" 一定等于左下角速度数字跳了多少
+		// Measured with the same integers the HUD shows, so "+N" is exactly the jump of that readout
+		int kmh_before = (int)roundf(car->GetSpeed() * 3.6f);
 
 		// 车身 + 4 个轮子一起沿车头方向提速。只推车身的话，轮子的抓地力（lateral grip）
 		// 和关节会把一部分速度吃掉，所以感觉不到；一起提速就没有这个损耗。
 		// Chassis + the 4 wheels move faster together along the front of the car.
 		// Pushing only the chassis loses part of the boost to the grip and the joints.
-		if (car != NULL && car->chassis != NULL && car->chassis->body != NULL)
+		if (GAS_SPEED_BOOST > 0.0f && car != NULL && car->chassis != NULL && car->chassis->body != NULL)
 		{
 			b2Body* body = car->chassis->body;
 			// 车头 = 本地 -Y（和 Car.cpp 里 GetForwardNormal 的算法一样）
@@ -1249,18 +1294,25 @@ void ModuleGame::UpdateGasPickups(float dt)
 			}
 		}
 
-		float kmh_after = car->GetSpeed() * 3.6f;
+		int kmh_after = (int)roundf(car->GetSpeed() * 3.6f);
 
+		// 右下角的提示：真正的氮气增量（不是写死的数字）
+		// Bottom right popup: the real nitro gained, not a fixed number
 		GasPopup popup;
 		popup.position = Vector2{ car_pos.x, car_pos.y - 70.0f };
-		popup.value = kmh_after - kmh_before;
+		popup.value = nitro_gained;                      // 右下角显示的是加了多少氮气
+		popup.speed_gain = (float)(kmh_after - kmh_before);   // 顺带的车速
 		popup.timer = GAS_POPUP_TIME;
 		gas_popups.push_back(popup);
 
-		LOG("Gas pickup: %.0f -> %.0f km/h (+%.0f)", kmh_before, kmh_after, popup.value);
+		// 0.8 秒内：氮气条 + 速度数字一起亮，看得见数值被加上去了
+		// For 0.8 s the nitro bar and the speed readout flash, so the change is visible
+		gas_flash = 0.8f;
+
+		LOG("Gas pickup: nitro %.0f -> %.0f (+%.0f) | speed %d -> %d km/h",
+			nitro_before, nitro_after, nitro_gained, kmh_before, kmh_after);
 	}
 }
-
 // 画地图上还没被吃掉的加油点
 // Draw the pickups that are still on the map
 void ModuleGame::DrawGas()
@@ -1291,24 +1343,43 @@ void ModuleGame::DrawGas()
 	}
 }
 
-// 车旁边的 "+14 km/h"，往上飘并淡出
-// The "+14 km/h" next to the car: it goes up and fades out
 void ModuleGame::DrawGasFloatingTexts()
 {
-	for (int i = 0; i < (int)gas_popups.size(); ++i)
-	{
-		const GasPopup& popup = gas_popups[i];
-		const float alpha = popup.timer / GAS_POPUP_TIME;
+	if (gas_popups.empty())
+		return;
 
-		const char* text = TextFormat("+%.0f", popup.value);
-		const int font = 34;
-		const int w = MeasureText(text, font);
+	// 只显示最新的一条：连着吃两个不会叠在一起
+	// Only the newest one is shown: two pickups in a row do not pile up
+	const GasPopup& popup = gas_popups.back();
+	const float alpha = popup.timer / GAS_POPUP_TIME;
 
-		DrawText(text, (int)(popup.position.x - w / 2), (int)popup.position.y, font,
-			Fade(Color{ 60, 255, 215, 255 }, alpha));
-		DrawText("km/h", (int)(popup.position.x - MeasureText("km/h", 18) / 2), (int)popup.position.y + 36, 18,
-			Fade(Color{ 200, 255, 240, 255 }, alpha * 0.8f));
-	}
+	const char* value_text = TextFormat("+%.0f", popup.value);
+	const char* unit = "NITRO";
+	const int big_font = 40;
+	const int small_font = 22;
+	const int gap = 12;
+
+	const int value_w = MeasureText(value_text, big_font);
+	const int unit_w = MeasureText(unit, small_font);
+	const int label_w = MeasureText("GAS", small_font);
+	const int content_w = label_w + gap + value_w + gap + unit_w;
+
+	// 贴住右下角（留 30 / 26 的边距）
+	// Anchored to the bottom right corner
+	const int x = SCREEN_WIDTH - 30 - content_w;
+	const int y = SCREEN_HEIGHT - 26 - big_font;
+
+	// 半透明底框，跟着一起淡出
+	// Dark box behind it, fading out with the text
+	DrawRectangle(x - 12, y - 8, content_w + 24, big_font + 16, Fade(Color{ 0, 0, 0, 170 }, alpha));
+	DrawRectangleLinesEx(Rectangle{ (float)(x - 12), (float)(y - 8), (float)(content_w + 24), (float)(big_font + 16) },
+		2.0f, Fade(Color{ 60, 255, 215, 255 }, alpha * 0.8f));
+
+	DrawText("GAS", x, y + (big_font - small_font) - 4, small_font,
+		Fade(Color{ 200, 255, 240, 255 }, alpha * 0.85f));
+	DrawText(value_text, x + label_w + gap, y, big_font, Fade(Color{ 60, 255, 215, 255 }, alpha));
+	DrawText(unit, x + label_w + gap + value_w + gap, y + (big_font - small_font) - 4, small_font,
+		Fade(Color{ 200, 255, 240, 255 }, alpha * 0.75f));
 }
 
 void ModuleGame::DrawGround() const
@@ -1361,7 +1432,17 @@ void ModuleGame::DrawHud()
 {
 	float km_h = car->GetSpeed() * 3.6f;
 
-	DrawText(TextFormat("%3d km/h", (int)roundf(km_h)), 20, SCREEN_HEIGHT - 60, 40, RAYWHITE);
+	// 吃到 gas 的 0.8 秒内：数字变青绿、变大一点，表示它刚刚被加上去了
+	// During 0.8 s after a pickup: the readout turns teal and bigger
+	if (gas_flash > 0.0f)
+	{
+		DrawText(TextFormat("%3d km/h", (int)roundf(km_h)), 20, SCREEN_HEIGHT - 64, 44,
+			Color{ 60, 255, 215, 255 });
+	}
+	else
+	{
+		DrawText(TextFormat("%3d km/h", (int)roundf(km_h)), 20, SCREEN_HEIGHT - 60, 40, RAYWHITE);
+	}
 	DrawText(TextFormat("Steer: %+.0f deg", car->steer_angle), 220, SCREEN_HEIGHT - 50, 20, RAYWHITE);
 
 	if (car->IsBraking())
@@ -1391,11 +1472,23 @@ void ModuleGame::DrawHud()
 	int bar_width = 200;
 	int bar_height = 16;
 	float fill = car->GetNitro() / Car::nitro_capacity;
-	DrawText("NITRO", bar_x, bar_y - 22, 20, RAYWHITE);
-	DrawRectangle(bar_x, bar_y, bar_width, bar_height, Color{ 0, 0, 0, 150 });
-	DrawRectangle(bar_x, bar_y, (int)(bar_width * fill), bar_height, car->IsUsingNitro() ? ORANGE : SKYBLUE);
-	DrawRectangleLines(bar_x, bar_y, bar_width, bar_height, RAYWHITE);
+	// 刚吃到 gas：整条氮气条变青绿、描边加粗，一眼就能看到它涨了
+	// Right after a pickup: the whole bar turns teal with a thicker border
+	const bool nitro_hot = (gas_flash > 0.0f);
+	const Color nitro_text = nitro_hot ? Color{ 60, 255, 215, 255 } : RAYWHITE;
+	const Color nitro_fill = car->IsUsingNitro() ? ORANGE : (nitro_hot ? Color{ 60, 255, 215, 255 } : SKYBLUE);
+	const Color nitro_edge = nitro_hot ? Color{ 60, 255, 215, 255 } : RAYWHITE;
 
+	DrawText(TextFormat("NITRO  %d/%d", (int)roundf(car->GetNitro()), (int)Car::nitro_capacity),
+		bar_x, bar_y - 22, 20, nitro_text);
+	DrawRectangle(bar_x, bar_y, bar_width, bar_height, Color{ 0, 0, 0, 150 });
+	DrawRectangle(bar_x, bar_y, (int)(bar_width * fill), bar_height, nitro_fill);
+	DrawRectangleLinesEx(Rectangle{ (float)bar_x, (float)bar_y, (float)bar_width, (float)bar_height },
+		nitro_hot ? 3.0f : 1.0f, nitro_edge);
+
+	// 右下角：吃到 gas 的数值（屏幕坐标，跟着 HUD 一起画）
+	// Bottom right: the value of the gas pickup (screen pixels, drawn with the HUD)
+	DrawGasFloatingTexts();
 	// Start of the race
 	if (race_state == RaceState::WAITING)
 	{

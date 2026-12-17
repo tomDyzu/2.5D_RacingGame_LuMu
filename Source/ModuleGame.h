@@ -112,9 +112,10 @@ public:
 	{
 		Vector2 position;   // 世界坐标（跟着车走的那一点）
 		float value;        // 显示的数字（km/h）
+		float speed_gain;   // 顺带加的车速
 		float timer;        // 还能显示多久
 	};
-
+	float gas_flash;
 	Texture2D gas_texture;
 	std::vector<Vector2> gas_positions;
 	std::vector<bool> gas_taken;
