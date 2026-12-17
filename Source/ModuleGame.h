@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 
-// 幽灵对手的数量
-// Number of ghost rivals
-#define GHOST_COUNT 3
+// 幽灵对手的数量 = 排行榜前 4 名（加上你一共 5 行）
+// Number of ghost rivals = the top 4 of the leaderboard (5 rows with you)
+#define GHOST_COUNT 4
 
 class ModuleGame : public Module
 {
@@ -54,7 +54,7 @@ private:
 	// Results screen: big lap time + RESTART / QUIT buttons结算界面
 	void DrawResultsScreen();
 
-	// Best record: name + time, saved in "highscore.txt"最佳成绩存档
+	// Leaderboard: the best times of the players, saved in "highscore.txt"排行榜存档
 	void LoadBestRecord();
 	bool SaveBestRecord() const;
 	void SubmitRecord();
@@ -112,9 +112,10 @@ public:
 	{
 		Vector2 position;   // 世界坐标（跟着车走的那一点）
 		float value;        // 显示的数字（km/h）
+		float speed_gain;   // 顺带加的车速
 		float timer;        // 还能显示多久
 	};
-
+	float gas_flash;
 	Texture2D gas_texture;
 	std::vector<Vector2> gas_positions;
 	std::vector<bool> gas_taken;
@@ -171,8 +172,17 @@ public:
 	bool name_submitted;   // ENTER pressed: the record is compared / saved 已按回车保存
 	bool record_beaten;    // this lap is faster than the saved one 是否超过上一位玩家
 
-	// 上一次的最佳成绩
-	// Best record of the previous games
+	// 排行榜：真实玩家的最好成绩（从快到慢，每个名字只保留最好的一次）
+	// Leaderboard: best time of every real player (fastest first, one entry per name)
+	struct ScoreEntry
+	{
+		std::string name;
+		float time;
+	};
+	std::vector<ScoreEntry> leaderboard;
+
+	// 上一次的最佳成绩（= 排行榜第 1 名）
+	// Best record of the previous games (= first of the leaderboard)
 	std::string best_name;
 	float best_time;
 	bool has_best;
@@ -185,6 +195,7 @@ public:
 
 	// 幽灵对手
 	// Ghost rivals
+	std::string ghost_name[GHOST_COUNT]; // 排行榜上的名字（不够 4 个时用默认名字）
 	float ghost_time[GHOST_COUNT];   // 它的整圈成绩（已排序：[0] 最快）
 	float ghost_live[GHOST_COUNT];   // 它在你当前位置的分段时间
 	float ghost_gap[GHOST_COUNT];    // >0 落后它，<0 领先它
