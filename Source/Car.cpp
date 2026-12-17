@@ -159,6 +159,8 @@ Car::Car(ModulePhysics* physics, int x, int y, const CarSkin* skin)
 	, nitro(nitro_capacity)
 	, nitro_active(false)
 	, touching_wall(false)
+	, previous_velocity(0.0f, 0.0f)
+	, wall_impact_speed(0.0f)
 {
 	chassis = physics->CreateRectangle(x, y, chassis_half_width, chassis_half_height, chassis_density);
 
@@ -200,6 +202,12 @@ void Car::Update()
 	bool touching = IsTouchingWall(wall_normal);
 	if (touching && !touching_wall)
 	{
+		// Impact strength = speed towards the wall BEFORE the crash. The physics step already
+		// slowed the car down, so we use the velocity of the previous frame. wall_normal: wall -> car
+		float impact = -b2Dot(previous_velocity, wall_normal);
+		if (impact > wall_impact_speed)
+			wall_impact_speed = impact;
+		
 		// Direction along the wall, the side the car is looking to
 		b2Vec2 forward = body->GetWorldVector(b2Vec2(0.0f, -1.0f));
 		b2Vec2 tangent(-wall_normal.y, wall_normal.x);
@@ -218,6 +226,7 @@ void Car::Update()
 			tires[i].body->body->SetLinearVelocity(v);
 	}
 	touching_wall = touching;
+	previous_velocity = body->GetLinearVelocity();
 
 	float speed = GetSpeed();
 
@@ -431,6 +440,14 @@ bool Car::Owns(const PhysBody* body) const
 			return true;
 	}
 	return false;
+}
+
+bool Car::TakeWallImpact(float& impact_speed)
+{
+	impact_speed = wall_impact_speed;
+	bool crashed = wall_impact_speed > 0.0f;
+	wall_impact_speed = 0.0f;
+	return crashed;
 }
 
 bool Car::IsTouchingWall(b2Vec2& normal) const

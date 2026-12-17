@@ -30,6 +30,20 @@
 #define SKID_ATTACK 14.0f
 #define SKID_RELEASE 7.0f
 
+// Crash against a wall
+#define CRASH_MIN_IMPACT 3.0f       // m/s towards the wall: below this, no sound (rubbing)
+#define CRASH_MAX_IMPACT 50.0f      // m/s towards the wall: this or more = full volume
+#define CRASH_CURVE 0.6f            // < 1.0: medium crashes already sound clearly
+#define CRASH_VOLUME_MIN 0.20f      // volume of the lightest crash
+#define CRASH_VOLUME_MAX 1.00f      // volume of the hardest crash
+#define CRASH_COOLDOWN 0.25f		// seconds without sound after a crash
+
+// Nitro
+#define NITRO_VOLUME 0.85f
+#define NITRO_ATTACK_TIME 0.04f
+#define NITRO_RELEASE_TIME 0.18f
+#define NITRO_LOOP_FADE_TIME 0.5f
+
 // Background music (tokyoDrift_loop.wav)
 #define MUSIC_VOLUME 0.22f          // 0.0 .. 1.0: low enough to hear the engine, skid and goal well
 #define MUSIC_FADE_IN_TIME 1.5f     // seconds to reach the volume after the GO
@@ -90,11 +104,19 @@ ModuleGame::ModuleGame(Application* app, bool start_enabled) : Module(app, start
 	engine_fx = 0;
 	engine_volume = 0.0f;
 	skid_loop = 0;
+	nitro_start_fx = 0;
+	nitro_loop = 0;
+	nitro_volume = 0.0f;
+	nitro_time = 0.0f;
 	skid_volume = 0.0f;
 	music_loop = 0;
 	music_volume = 0.0f;
 	music_playing = false;
 	goal_fx = 0;
+	for (int i = 0; i < 3; ++i)
+		crash_fx[i] = 0;
+	last_crash = -1;
+	crash_cooldown = 0.0f;
 
 	// Lap timer单圈计时器
 	start_time = 0.0f;
@@ -193,6 +215,11 @@ bool ModuleGame::Start()
 	engine_fx = App->audio->LoadFx("Assets/Audio/Fx/arranqueMotor.wav");
 	goal_fx = App->audio->LoadFx("Assets/Audio/Fx/goal.wav");
 	skid_loop = App->audio->LoadLoop("Assets/Audio/Fx/derrape_loop.wav");
+	nitro_start_fx = App->audio->LoadFx("Assets/Audio/Fx/nitro_start.wav");
+	nitro_loop = App->audio->LoadLoop("Assets/Audio/Fx/nitro_loop.wav");
+	crash_fx[0] = App->audio->LoadFx("Assets/Audio/Fx/carCrash1.wav");
+	crash_fx[1] = App->audio->LoadFx("Assets/Audio/Fx/carCrash2.wav");
+	crash_fx[2] = App->audio->LoadFx("Assets/Audio/Fx/carCrash3.wav");
 	music_loop = App->audio->LoadLoop("Assets/Audio/Music/tokyoDrift_loop.wav");
 	// 读取上一次的最佳成绩
 	// Load the best record of the previous games
@@ -323,6 +350,10 @@ void ModuleGame::ResetCar()
 	App->audio->StopMusic();
 	App->audio->StopLoop(skid_loop);
 	skid_volume = 0.0f;
+	StopNitroSound();
+	for (int i = 0; i < 3; ++i)
+		App->audio->StopFx(crash_fx[i]);
+	crash_cooldown = 0.0f;
 	App->audio->StopLoop(music_loop);
 	music_volume = 0.0f;
 	music_playing = false;
@@ -345,7 +376,7 @@ update_status ModuleGame::Update()
 		ResetCar();
 
 	// P: show / hide the controls
-	if (IsKeyPressed(KEY_P))
+	if (IsKeyPressed(KEY_P) && race_state != RaceState::FINISHED)
 		show_help = !show_help;
 
 	// Before the GO the car gets no forces, so it does not move
@@ -389,6 +420,7 @@ update_status ModuleGame::Update()
 		car->Update();
 		UpdateEngineSound(dt);
 		UpdateSkidSound(dt);
+		UpdateCrashSound(dt);
 		if (go_timer > 0.0f)
 			go_timer -= dt;
 		// 道具：碰到加油点就加速
@@ -448,6 +480,7 @@ update_status ModuleGame::Update()
 
 	}
 
+	UpdateNitroSound(dt);
 	UpdateBackgroundMusic(dt);      // fade in / fade out de la música
 
 
@@ -521,6 +554,89 @@ void ModuleGame::UpdateSkidSound(float dt)
 		skid_volume = 0.0f;
 
 	App->audio->SetLoopLevel(skid_loop, skid_volume, 0.9f + 0.25f * ratio);
+}
+
+// Crash against a wall: a random sound, louder the harder the hit (speed towards the wall)
+void ModuleGame::UpdateCrashSound(float dt)
+{
+	if (crash_cooldown > 0.0f)
+		crash_cooldown -= dt;
+
+	float impact = 0.0f;
+	if (!car->TakeWallImpact(impact))
+		return;                                 // no new crash this frame
+
+	// Rubbing the wall makes no sound, nor a second sound right after the first
+	if (impact < CRASH_MIN_IMPACT || crash_cooldown > 0.0f)
+		return;
+	crash_cooldown = CRASH_COOLDOWN;
+
+	// Strength 0..1
+	float t = (impact - CRASH_MIN_IMPACT) / (CRASH_MAX_IMPACT - CRASH_MIN_IMPACT);
+	if (t > 1.0f)
+		t = 1.0f;
+	t = powf(t, CRASH_CURVE);
+
+	// The volume goes up in equal steps of loudness, the way we hear it
+	float volume = CRASH_VOLUME_MIN * powf(CRASH_VOLUME_MAX / CRASH_VOLUME_MIN, t);
+
+	// Random sound, never the same twice in a row
+	int pick = GetRandomValue(0, 2);
+	if (pick == last_crash)
+		pick = (pick + 1 + GetRandomValue(0, 1)) % 3;
+	last_crash = pick;
+
+	// Harder crash = a bit deeper. A small random change so no two crashes sound the same
+	float pitch = 1.05f - 0.12f * t + GetRandomValue(-30, 30) / 1000.0f;
+
+	App->audio->SetFxVolume(crash_fx[pick], volume);
+	App->audio->SetFxPitch(crash_fx[pick], pitch);
+	App->audio->PlayFx(crash_fx[pick]);
+}
+
+// Nitro: sounds only while it is really burning
+void ModuleGame::UpdateNitroSound(float dt)
+{
+	const bool burning = race_state == RaceState::RACING && car->IsUsingNitro();
+
+	if (burning)
+	{
+		if (nitro_volume <= 0.0f)
+		{
+			nitro_time = 0.0f;
+			App->audio->SetLoopLevel(nitro_loop, 0.0f);
+			App->audio->PlayLoop(nitro_loop);
+			App->audio->PlayFx(nitro_start_fx);
+		}
+		nitro_volume = MIN(1.0f, nitro_volume + dt / NITRO_ATTACK_TIME);
+	}
+	else
+	{
+		if (nitro_volume <= 0.0f)
+			return;
+
+		nitro_volume -= dt / NITRO_RELEASE_TIME;
+		if (nitro_volume <= 0.0f)
+		{
+			StopNitroSound();
+			return;
+		}
+	}
+
+	nitro_time += dt;
+	const float loop_fade = sinf(MIN(1.0f, nitro_time / NITRO_LOOP_FADE_TIME) * PI / 2.0f);
+	const float speed_ratio = MIN(1.0f, fabsf(car->GetSpeed()) / Car::top_speed);
+	const float volume = NITRO_VOLUME * nitro_volume;
+
+	App->audio->SetFxVolume(nitro_start_fx, volume);
+	App->audio->SetLoopLevel(nitro_loop, volume * loop_fade, 0.95f + 0.15f * speed_ratio);
+}
+
+void ModuleGame::StopNitroSound()
+{
+	App->audio->StopFx(nitro_start_fx);
+	App->audio->StopLoop(nitro_loop);
+	nitro_volume = 0.0f;
 }
 
 // Background music: fades in after the GO, fades out when the lap ends
@@ -634,6 +750,7 @@ void ModuleGame::CheckLapFinish()
 		App->audio->StopMusic();
 		App->audio->StopLoop(skid_loop);
 		App->audio->PlayFx(goal_fx);
+		StopNitroSound();
 		LOG("Lap finished: %.3f s", lap_time);
 		// 停止车辆：在同一位置重新创建车辆时，其初始速度为零，
 		// 冲线：幽灵的成绩就是它们真正的成绩，名次锁定
@@ -1547,7 +1664,7 @@ void ModuleGame::DrawHud()
 		DrawResultsScreen();
 
 	// On top of everything
-	if (show_help)
+	if (show_help && race_state != RaceState::FINISHED)
 		DrawHelp();
 }
 

@@ -147,6 +147,18 @@ void ModuleAudio::StopFx(unsigned int id)
 		StopSound(fx[id - 1]);
 }
 
+void ModuleAudio::SetFxVolume(unsigned int id, float volume)
+{
+	if (IsEnabled() && id > 0 && id <= fx_count)
+		SetSoundVolume(fx[id - 1], volume);
+}
+
+void ModuleAudio::SetFxPitch(unsigned int id, float pitch)
+{
+	if (IsEnabled() && id > 0 && id <= fx_count)
+		SetSoundPitch(fx[id - 1], pitch);
+}
+
 unsigned int ModuleAudio::LoadLoop(const char* path)
 {
 	if (IsEnabled() == false || loop_count >= MAX_LOOPS)

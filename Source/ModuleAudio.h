@@ -29,6 +29,8 @@ public:
 	bool PlayFx(unsigned int fx, int repeat = 0);
 
 	void StopFx(unsigned int fx);
+	void SetFxVolume(unsigned int fx, float volume);
+	void SetFxPitch(unsigned int fx, float pitch);
 
 	unsigned int LoadLoop(const char* path);
 	void PlayLoop(unsigned int id);

@@ -131,6 +131,10 @@ public:
 	// normal: direction from the wall to the car
 	bool IsTouchingWall(b2Vec2& normal) const;
 
+	// Strength of a NEW wall crash : speed(m / s) the car had towards the wall just before the impact
+	// Returns false if there was no crash since the last call. Reading it clears it
+	bool TakeWallImpact(float& impact_speed);
+
 
 
 public:
@@ -163,4 +167,9 @@ public:
 	// Touching a wall in the last Update(). Only a NEW contact cuts the speed:
 	// sliding along a wall (or along the steps of a diagonal wall) does not
 	bool touching_wall;
+
+	// Velocity of the previous frame (before the physics step slowed the car down)
+	// and the crash strength waiting to be read
+	b2Vec2 previous_velocity;
+	float wall_impact_speed;
 };

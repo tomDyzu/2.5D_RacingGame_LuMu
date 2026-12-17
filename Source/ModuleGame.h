@@ -87,6 +87,9 @@ private:
 
 	void UpdateEngineSound(float dt);
 	void UpdateSkidSound(float dt);
+	void UpdateCrashSound(float dt);
+	void UpdateNitroSound(float dt);
+	void StopNitroSound();
 	void UpdateBackgroundMusic(float dt);
 
 public:
@@ -147,6 +150,13 @@ public:
 	float music_volume;
 	bool music_playing;
 	unsigned int goal_fx;
+	unsigned int crash_fx[3];
+	int last_crash;
+	float crash_cooldown;
+	unsigned int nitro_start_fx;
+	unsigned int nitro_loop;
+	float nitro_volume;
+	float nitro_time;
 
 	// Lap timer单圈计时器
 	float start_time;   // GetTime() when the race starts (the GO)比赛开始
